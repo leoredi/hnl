@@ -1,7 +1,8 @@
 // Spin correlation between the production and the decay of the HNL (NeutrinoDecays.hh, MesonDecays): the polarisation of
 // the HNL from two-body decays against the helicity amplitudes, the muon of N -> mu pi in B0 -> D- mu+ N against the
-// polarisation of the production (Dirac, Majorana per charge), the polarisation of every production, and the HNL decays
-// that keep their branching ratios when the channels without spin go back to Pythia.
+// polarisation of the production (Dirac, Majorana per charge), the positron of N -> mu e nu and the neutrino of N -> nu pi0,
+// the polarisation of every production, and the HNL decays that keep their branching ratios when the channels without
+// spin go back to Pythia.
 
 #include <cmath>
 #include <functional>
@@ -206,6 +207,39 @@ TEST_CASE("the muon of N -> mu pi follows the spin of the HNL from B0 -> D- mu+ 
             CHECK(cos[-1].n > 0);
             CHECK_THAT(all.mean(), WithinAbs(0.2462 * (cos[1].n - cos[-1].n) / double(all.n), 5. * all.error()));
         } else CHECK(cos.count(-1) == 0);
+    }
+}
+
+TEST_CASE("the positron of N -> mu- e+ nu_e and the neutrino of N -> nu pi0 follow the spin of the HNL", "[spin]") {
+    // B+ -> mu+ N at 1 GeV, helicity h = +0.976 (first test). |M|^2 of N -> mu- e+ nu_e is ((k_N - m_N s) k_e)(k_nu k_mu):
+    // at fixed E_e the positron goes as 1 + beta_e P cos, so <cos> = h / 3 up to m_e^2 / E_e^2. N -> nu pi0 is N -> l P
+    // with alpha = -1. The charge conjugates of the Majorana HNL (L = -1) have the opposite angles.
+    Chain chain(B_plus, {hnl_id, -muon}, 1., true, {{-electron, nu_e, muon}, {electron, -nu_e, -muon}, {nu_mu, pi_0}, {-nu_mu, pi_0}}, true, 7);
+    std::map<int, Mean> positron, neutrino;
+    for (int event = 0; event < 40000; ++event) {
+        int line = chain.next(5.);
+        REQUIRE(line > 0);
+        double h = helicity(chain.pythia.event, line, chain.decays->polarisation(chain.pythia.event, line));
+        for (int daughter : chain.pythia.event[line].daughterList()) {
+            auto const& particle = chain.pythia.event[daughter];
+            auto [k, z] = in_hnl_frame(chain.pythia.event, line, particle.p());
+            double c = (k.px() * z.px() + k.py() * z.py() + k.pz() * z.pz()) / k.pAbs();
+            if (particle.idAbs() == electron) {
+                int L = particle.id() < 0 ? 1 : -1; // e+: N -> mu- e+ nu_e, the HNL decays like a neutrino
+                positron[L].add(c - L * h / 3.);
+            }
+            if (particle.idAbs() == nu_mu) {
+                int L = particle.id() > 0 ? 1 : -1;
+                neutrino[L].add(c + L * h / 3.);
+            }
+        }
+    }
+    for (int L : {1, -1}) {
+        INFO("L = " << L << ": <cos e> - L h / 3 = " << positron[L].mean() << " +- " << positron[L].error() << ", <cos nu> + L h / 3 = " << neutrino[L].mean() << " +- " << neutrino[L].error());
+        CHECK(positron[L].n > 5000);
+        CHECK(neutrino[L].n > 5000);
+        CHECK_THAT(positron[L].mean(), WithinAbs(0., 5. * positron[L].error()));
+        CHECK_THAT(neutrino[L].mean(), WithinAbs(0., 5. * neutrino[L].error()));
     }
 }
 
