@@ -66,12 +66,13 @@ bool NeutrinoDecays::handles(NeutrinoChannel channel) const {
     }
 }
 
-bool NeutrinoDecays::decay(Pythia8::DecayChannel const& channel, double m_N, Pythia8::Vec4 const& s, Products& products) {
+bool NeutrinoDecays::decay(int id, Pythia8::DecayChannel const& channel, double m_N, Pythia8::Vec4 const& s, Products& products) {
     auto kind = neutrino_channel(channel);
     if (!handles(kind)) return false;
     products = Products();
     for (int pos = 0; pos < channel.multiplicity(); ++pos) {
-        products.ids.push_back(channel.product(pos));
+        int product = channel.product(pos);
+        products.ids.push_back(id < 0 && particle_data->hasAnti(product) ? -product : product); // as Pythia, for an HNL with antiparticle
         products.mothers.push_back(0);
     }
     if (!generate(kind, m_N, products)) return false;

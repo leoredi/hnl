@@ -67,9 +67,10 @@ struct NeutrinoDecays {
     NeutrinoDecays(Pythia8::ParticleData* particle_data_, Pythia8::Rndm* rndm_);
     // whether decay() generates this kind of channel
     bool handles(NeutrinoChannel channel) const;
-    // the HNL of mass m_N at rest with polarisation four-vector s (s = (P, 0), |P| <= 1) decays into the products of the
-    // channel; their momenta in the HNL rest frame. False if the channel is not handled or the products do not fit.
-    bool decay(Pythia8::DecayChannel const& channel, double m_N, Pythia8::Vec4 const& s, Products& products);
+    // the HNL id (negative: Dirac antineutrino, products conjugated as in Pythia) of mass m_N at rest with polarisation
+    // four-vector s (s = (P, 0), |P| <= 1) decays into the products of the channel; their momenta in the HNL rest frame.
+    // False if the channel is not handled or the products do not fit.
+    bool decay(int id, Pythia8::DecayChannel const& channel, double m_N, Pythia8::Vec4 const& s, Products& products);
     // |M|^2 of N(k_N, spin s) -> products, up to a constant; linear in s
     double matrix_element(NeutrinoChannel channel, Products const& products, Pythia8::Vec4 const& k_N, Pythia8::Vec4 const& s) const;
 private:

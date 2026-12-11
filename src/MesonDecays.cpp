@@ -73,7 +73,7 @@ bool MesonDecays::chainDecay(std::vector<int>& ids, std::vector<int>& mothers, s
     auto s = polarisation(event, line);
     s.bstback(momenta[0], masses[0]); // the rest frame of the HNL in which the products are generated
     Products products;
-    if (!neutrino_decays.decay(channel, masses[0], s, products)) { // Pythia decays this channel, without the spin
+    if (!neutrino_decays.decay(id, channel, masses[0], s, products)) { // Pythia decays this channel, without the spin
         switch_off([&](Pythia8::DecayChannel const& other) { return &other != &channel; });
         return false;
     }
