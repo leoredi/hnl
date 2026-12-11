@@ -67,7 +67,7 @@ Validation against counting the HNLs of events in which the parents decay as in 
 * `NeutrinoResonance`: HNL mass, widths and decays (Majorana by default),
 * the mixing, a function of the HNL and the light neutrino passed to all resonances: `neutrino_coupling(|U|^2)` lets each of the three HNLs mix only with its own flavour, `mixing(id, |U_e|^2, |U_mu|^2, |U_tau|^2)` lets the HNL `id` mix with all three. Every partial width is proportional to the |U_alpha|^2 of its lepton flavour, so those of an HNL mixing with several neutrinos are the sums over the flavours (`tests/mixing.cpp`),
 * `MesonResonance` for each meson: HNL channels added to its decay table, widths from arXiv:1805.08567 with the inputs below,
-* `MesonDecays`: decay handler that generates the HNL channels with the matrix element instead of phase space.
+* `MesonDecays`: decay handler that generates the HNL channels with the matrix element instead of phase space, and decays the HNLs with the polarisation of their production (below).
 * `BaryonResonance`: Lambda_b -> Lambda_c l N and Lambda_c -> Lambda l N with the lattice QCD form factors of arXiv:1503.01421 and arXiv:1611.09696; |M|^2 from Dirac traces, for any lepton and HNL masses. In the SM limit it gives their Gamma / |V_cb|^2 for e, mu and tau (21.5, 21.5, 7.15 ps^-1) and Gamma / |V_cs|^2 for e and mu (0.2007, 0.1945 ps^-1).
 * `TauResonance`: tau -> N pi, N K, N rho, N K*, N l nubar (mixing with nu_tau) and tau -> nu_tau l N (mixing with nu_e, nu_mu), l = e, mu, widths of arXiv:1805.08567; `MesonDecays` generates the three-body decays with the V-A matrix element. The tau decays as usual otherwise (Pythia's `TauDecays`). Below m_tau this adds the HNLs from taus of D_s and B decays, the main source for mixing with nu_tau.
 
@@ -79,6 +79,8 @@ Widths of arXiv:1805.08567. Hadronic decays:
 * for each quark current, the remainder of the inclusive width (quarks with the QCD correction, alpha_s at three loops) over its one-meson channels, if positive and above the lightest states those channels do not cover. The quark pair fragments in Pythia's hadron level (meMode 94 with the V-A matrix element for the charged current, 93 for the neutral one).
 
 At m_N = m_tau the charged-current channels reproduce tau decays (pi : rho : a_1 : rest).
+
+Spin: `MesonDecays` also decays the HNLs (`hnl_spin`, on by default). The polarisation of the HNL follows from its production in the event (mother and the other daughters, for every production of `MesonDecays` and `TauResonance`; unpolarised otherwise), and `NeutrinoDecays` generates `l P`, `nu P` and `l l' nu` (charged current) with the matrix element of a polarised HNL, Dirac or Majorana (lepton-number conserving and violating decays have opposite angular distributions; summed over the charges a Majorana HNL is isotropic). The other channels go back to Pythia with their branching ratios: `l V`, `nu V` isotropic, `nu l l` and `3 nu` by phase space, quarks fragmented. For B0 -> D- mu+ N at 1 GeV the helicity of the HNL is -0.74 and the muon of N -> mu- pi+ has <cos theta> = +0.25 along the HNL direction (`tests/spin.cpp`). The products of HNLs decayed in `MesonDecays` have Pythia's status 93 (external decay) instead of 91.
 
 Decay HNLs with `next()` or `forceHadronLevel()`. `moreDecays()` with its default `allowPartons = false` replaces the quark pair by a random-flavour pair: the charge is not conserved, and below 1.45 GeV `ParticleDecays::pickHadrons` loops forever.
 
