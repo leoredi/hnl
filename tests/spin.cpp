@@ -144,9 +144,10 @@ TEST_CASE("an HNL from a two-body decay has the helicity of the V-A current", "[
 }
 
 TEST_CASE("every production of the HNL gives it a polarisation, left-handed if it is created like a neutrino", "[spin]") {
-    // L = +1: like a neutrino (B0 -> D- mu+ N, Lambda_c -> Lambda mu+ N, tau- -> N rho-), -1 like an antineutrino; for a
-    // light HNL the helicity in the mother frame is -L up to O(m_N^2 / E_N^2). Not for P -> l N (helicity suppressed: the
-    // HNL has the helicity of the lepton, -(m_l^2 - m_N^2) / (m_l^2 + m_N^2) for m_N << m_P; tested above)
+    // L = +1: like a neutrino (B0 -> D- mu+ N, Lambda_c -> Lambda mu+ N, tau- -> N rho-, J/psi -> N nubar), -1 like an
+    // antineutrino; for a light HNL (5 MeV) the helicity in the mother frame is -L up to O(m_N^2 / E_N^2). Not for P -> l N
+    // (helicity suppressed: the HNL has the helicity of the lepton, -(m_l^2 - m_N^2) / (m_l^2 + m_N^2) for m_N << m_P;
+    // tested above)
     struct Production {
         int parent;
         std::multiset<int> products;
@@ -155,10 +156,11 @@ TEST_CASE("every production of the HNL gives it a polarisation, left-handed if i
     std::vector<Production> productions{{B_0, {hnl_id, -muon, -D_plus}, 1}, {B_0, {hnl_id, -muon, -D_star_plus}, 1}, {-B_0, {hnl_id, -muon, -D_plus}, -1},
         {B_plus, {hnl_id, -muon, -D_0}, 1}, {B_s, {hnl_id, -muon, -D_s}, 1}, {Lambda_b, {hnl_id, muon, Lambda_c}, -1}, {Lambda_b, {hnl_id, muon, proton}, -1},
         {Lambda_c, {hnl_id, -muon, Lambda}, 1}, {tau, {hnl_id, -rho_plus}, 1}, {tau, {nu_tau, muon, hnl_id}, -1},
-        {tau, {hnl_id, muon, -nu_mu}, 1}, {D_plus, {hnl_id, -muon, -K_star_0}, 1}};
+        {tau, {hnl_id, muon, -nu_mu}, 1}, {D_plus, {hnl_id, -muon, -K_star_0}, 1}, {B_plus, {hnl_id, -muon, -D_2_star_0}, 1},
+        {B_c, {hnl_id, -muon, J_psi}, 1}, {B_plus, {hnl_id, -muon, pi_0}, 1}, {K_plus, {hnl_id, -muon, pi_0}, 1}, {J_psi, {hnl_id, -nu_mu}, 1}, {J_psi, {hnl_id, nu_mu}, -1}};
     for (auto const& production : productions) {
         INFO(production.parent << " -> " << *production.products.rbegin());
-        Chain chain(production.parent, production.products, 0.02, true, {}, false);
+        Chain chain(production.parent, production.products, 0.005, true, {}, false);
         Mean h;
         for (int event = 0; event < 200; ++event) {
             int line = chain.next(3.);
