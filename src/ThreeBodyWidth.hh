@@ -1,7 +1,6 @@
 #pragma once
 
 #include <array>
-#include <vector>
 
 namespace Pythia8{
     class ParticleData;
@@ -11,24 +10,15 @@ namespace Pythia8{
 namespace hnl
 {
 
-struct ThreeBodyWidth
-{
-    virtual ~ThreeBodyWidth() = default;
-protected:
-    virtual double function(std::vector<double> const& integrands) const;
-    virtual double function(double integrand) const = 0;
-    virtual bool integrate(double& result, double from, double to, double tolerance) const;
-    bool integrateGauss(double& result, int iArg, double xLo, double xHi, std::vector<double> args, double tol = 1e-6) const;
-};
-
-struct MesonThreeBodyWidth : public ThreeBodyWidth {
+// meson -> meson l N of 1805.08567: the integral over xi = q^2 / m_from^2 of its differential width without the prefactor
+// (G_F^2, |V|^2, |U|^2, powers of m_from; see MesonResonance::hnl_width)
+struct MesonThreeBodyWidth {
     void set_pointers(Pythia8::ParticleData* particleDataPtrIn);
     double get_width(int from_id_, int neutrino_id, int to_id_, int lepton_id_);
     // {f_+, f_0} for pseudoscalar daughters, {g, f, a_+, a_-} for vector ones (eqs. 22-24 of 1805.08567)
     std::array<double, 4> form_factors(int from_id_, int to_id_, double q2);
-protected:
-    double function(double integrand) const override;
 private:
+    double integrand(double xi) const;
     double Lambda(double xi) const;
     double F(double xi) const;
     double Gp(double xi) const;
@@ -47,12 +37,13 @@ private:
     double mr_N;
 };
 
-struct NeutrinoThreeBodyWidth : public ThreeBodyWidth {
+// Gamma(N -> l U Dbar) / (G_F^2 m_N^5 |U|^2 / (192 pi^3)), without N_c |V|^2 and the QCD factor of quarks: the
+// muon-decay integral with the masses of l, U and D
+struct NeutrinoThreeBodyWidth {
     void set_pointers(Pythia8::ParticleData* particle_data_, Pythia8::Settings* settings_);
     double get_width(int from_id_, int neutrino_id, int to_id_, int lepton_id_);
-protected:
-    double function(double integrand) const override;
 private:
+    double integrand(double x) const;
     double get_mass(int id) const;
 private:
     Pythia8::ParticleData* particle_data;

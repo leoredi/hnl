@@ -1,3 +1,8 @@
+#include <algorithm>
+#include <cmath>
+
+#include <boost/math/quadrature/tanh_sinh.hpp>
+
 #include "Pythia8/ParticleData.h"
 
 #include "ThreeBodyWidth.hh"
@@ -10,93 +15,25 @@ namespace hnl {
 
 namespace {
 
-
+// tanh-sinh quadrature, which copes with the square-root behaviour of the phase space at both limits, to a relative
+// precision of 1e-9; warns and returns false if the error estimate stays above 1e-6
+template<typename Function>
+bool integrate(Function const& function, double from, double to, double& result) {
+    result = 0.;
+    if (from >= to) return true;
+    double error = 0., l1 = 0.;
+    static boost::math::quadrature::tanh_sinh<double> const quadrature;
+    result = quadrature.integrate(function, from, to, 1e-9, &error, &l1);
+    if (error <= 1e-6 * l1) return true;
+    warn("three-body integration reached only", error / l1);
+    return false;
 }
 
-// Code from Pythia after inheritance became impossible.
-
-// The intended use is for numerical integration (a Gaussian quadrature routine is implemented in the base class), root finding, etc, without having to use function pointers (so will probably become obsolete when moving to C++11.)
-
-// Definition of the function to be encapsulated; base class returns 0.
-
-double ThreeBodyWidth::function(std::vector<double> const& integrands) const {
-    return function(integrands[0]);
+// sqrt(lambda(1, mr_to, x) lambda(x, mr_1, mr_2)), mr: masses squared over m_from^2, x = q^2 / m_from^2
+double Lambda(double x, double mr_to, double mr_1, double mr_2) {
+    return std::sqrt(std::max(0., kallen(1., mr_to, x) * kallen(x, mr_1, mr_2)));
 }
 
-bool ThreeBodyWidth::integrate(double& result, double from, double to, double tolerance) const {
-    std::vector<double> args(1);
-    return integrateGauss(result, 0, from, to, args, tolerance);
-}
-
-// Integrate the encapsulated function, f, over argument number iArg, from xLo, to xHi, using Gaussian quadrature, with tolerance tol.
-// Return false if precision target could not be reached.
-// Adapted from the CERNLIB DGAUSS routine by K.S. Kolbig.
-
-bool ThreeBodyWidth::integrateGauss(double& result, int iArg, double xLo, double xHi, std::vector<double> args, double tol) const {
-    result = 0.0;
-    if (iArg >= int(args.size())) return false;
-    if (xLo >= xHi) return true;
-
-    // 8-point unweighted.
-    static double x8[4] = {  0.96028985649753623, 0.79666647741362674, 0.52553240991632899, 0.18343464249564980 };
-    static double w8[4] = {  0.10122853629037626, 0.22238103445337447, 0.31370664587788729, 0.36268378337836198 };
-    // 16-point unweighted.
-    static double x16[8] = { 0.98940093499164993, 0.94457502307323258, 0.86563120238783174, 0.75540440835500303, 0.61787624440264375, 0.45801677765722739, 0.28160355077925891, 0.09501250983763744 };
-    static double w16[8] = {  0.027152459411754095, 0.062253523938647893, 0.095158511682492785, 0.12462897125553387, 0.14959598881657673, 0.16915651939500254,  0.18260341504492359, 0.18945061045506850 };
-
-    // Set up integration region.
-    double c = 0.001 / std::abs(xHi - xLo);
-    double zLo = xLo;
-    double zHi = xHi;
-
-    bool nextbin = true;
-    while (nextbin) {
-        double zMid = 0.5 * (zHi + zLo); // midpoint
-        double zDel = 0.5 * (zHi - zLo); // midpoint, relative to zLo
-        // Calculate 8-point and 16-point quadratures.
-        double s8 = 0.0;
-        for (int i = 0; i < 4; i++) {
-            double dz = zDel * x8[i];
-            args[iArg] = zMid + dz;
-            double f1 = function(args);
-            args[iArg] = zMid - dz;
-            double f2 = function(args);
-            s8 += w8[i] * (f1 + f2);
-        }
-        s8 *= zDel;
-        double s16 = 0.0;
-        for (int i = 0; i < 8; i++) {
-            double dz = zDel * x16[i];
-            args[iArg] = zMid + dz;
-            double f1 = function(args);
-            args[iArg] = zMid - dz;
-            double f2 = function(args);
-            s16 += w16[i] * (f1 + f2);
-        }
-        s16 *= zDel;
-
-        // Precision in this bin OK, add to cumulative and go to next.
-        if (std::abs(s16 - s8) < tol * (1 + std::abs(s16))) {
-            nextbin = true;
-            result += s16;
-            // Next bin: LO = end of current, HI = end of integration region.
-            zLo = zHi;
-            zHi = xHi;
-            if (zLo == zHi) nextbin = false;
-
-            // Precision in this bin not OK, subdivide.
-        } else {
-            if (1.0 + c * std::abs(zDel) == 1.0) {
-                // Cannot subdivide further at double precision. Fail.
-                warn("integrateGauss: cannot reach the tolerance", tol, "at double precision");
-                result = 0.0 ;
-                return false;
-            }
-            zHi = zMid;
-            nextbin = true;
-        }
-    }
-    return true;
 }
 
 void MesonThreeBodyWidth::set_pointers(Pythia8::ParticleData* particle_data_) {
@@ -129,8 +66,7 @@ double MesonThreeBodyWidth::get_width(int from_id_, int neutrino_id, int to_id_,
     mr_N = sqr(y_N);
 
     double width;
-    double tolerance = std::max(1e-3 * y_N, 1e-9); // the floor keeps it finite for m_N -> 0
-    if (integrate(width, sqr(y_l + y_N), sqr(1. - y_h), tolerance)) return width;
+    if (integrate([this](double xi) { return integrand(xi); }, sqr(y_l + y_N), sqr(1. - y_h), width)) return width;
     warn("MesonThreeBodyWidth: integration failed for", id_from, "->", id_to, id_lepton, id_neutrino);
     return 0.;
 }
@@ -159,18 +95,6 @@ std::array<double, 4> MesonThreeBodyWidth::vector_form_factors(double q2) const 
     return {V / (mHat + m_to), A1 * (mHat + m_to), - A2 / (mHat + m_to), (A2 * (mHat - m_to) - A1 * (mHat + m_to) + 2 * A0 * m_to) / q2};
 }
 
-namespace {
-
-double lambda(double a, double b, double c) {
-    return sqr(a) + sqr(b) + sqr(c) - 2 * a * b - 2 * a * c - 2 * b * c;
-}
-
-}
-
-double Lambda(double x, double mr_to, double mr_1, double mr_2) {
-    return std::sqrt(lambda(1., mr_to, x) * lambda(x, mr_1, mr_2));
-}
-
 double MesonThreeBodyWidth::Lambda(double xi) const {
     return hnl::Lambda(xi, mr_h, mr_N, mr_l);
 }
@@ -187,7 +111,7 @@ double MesonThreeBodyWidth::F(double xi) const {
     return sqr(1 - xi) - 2 * mr_h * (1 + xi) + sqr(mr_h);
 }
 
-double MesonThreeBodyWidth::function(double xi) const {
+double MesonThreeBodyWidth::integrand(double xi) const {
     double mHat2 = sqr(mHat);
     double q2 = xi * mHat2;
     double Lambdaxi = Lambda(xi);
@@ -197,7 +121,7 @@ double MesonThreeBodyWidth::function(double xi) const {
     if (!is_vector_meson(id_to)) {
         double ffp2q2 = sqr(form_factor_plus(q2));
         double term1 = ffp2q2 * cube(Lambdaxi) / 3. / xi3;
-        double term2 = ffp2q2 * Lambdaxi * Gmxi * lambda(1., mr_h, xi) / 2. / xi3;
+        double term2 = ffp2q2 * Lambdaxi * Gmxi * kallen(1., mr_h, xi) / 2. / xi3;
         double term3 = sqr(form_factor_0(q2)) * Lambdaxi * Gmxi * sqr(1. - mr_h) / 2. / xi3;
         return term1 + term2 + term3;
     } else {
@@ -255,10 +179,10 @@ double NeutrinoThreeBodyWidth::get_width(int id_from, int id_lepton, int id_up, 
     mr3 = sqr(y_u);
 
     double width;
-    return integrate(width, sqr(y_d + y_u), sqr(1. - y_l), 1e-3 * y_l) ? width : 0.;
+    return integrate([this](double x) { return integrand(x); }, sqr(y_d + y_u), sqr(1. - y_l), width) ? width : 0.;
 }
 
-double NeutrinoThreeBodyWidth::function(double x) const {
+double NeutrinoThreeBodyWidth::integrand(double x) const {
     return 12. / x * (x - mr2 - mr3) * (1 + mr1 - x) * Lambda(x, mr1, mr2, mr3);
 }
 

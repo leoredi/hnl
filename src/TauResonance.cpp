@@ -16,14 +16,6 @@
 
 namespace hnl {
 
-namespace {
-
-double kallen(double a, double b, double c) {
-    return sqr(a) + sqr(b) + sqr(c) - 2. * a * b - 2. * a * c - 2. * b * c;
-}
-
-}
-
 // Gamma(tau -> N h_P) and Gamma(tau -> N h_V) of 1805.08567 without G_F^2 |V_UD|^2 |U_tau|^2
 double tau_meson_width(double m_tau, double m_N, int meson, double m_meson) {
     if (m_tau <= m_N + m_meson) return 0.;

@@ -11,10 +11,6 @@ namespace hnl {
 
 namespace {
 
-double kallen(double a, double b, double c) {
-    return sqr(a) + sqr(b) + sqr(c) - 2. * (a * b + a * c + b * c);
-}
-
 // epsilon_{mu nu rho sigma} a^mu b^nu c^rho d^sigma and epsilon^mu_{nu rho sigma} b^nu c^rho d^sigma, as in MesonDecays.cpp
 double levi_civita(Pythia8::Vec4 const& a, Pythia8::Vec4 const& b, Pythia8::Vec4 const& c, Pythia8::Vec4 const& d) {
     double m[4][4] = {{a.e(), a.px(), a.py(), a.pz()}, {b.e(), b.px(), b.py(), b.pz()}, {c.e(), c.px(), c.py(), c.pz()}, {d.e(), d.px(), d.py(), d.pz()}};

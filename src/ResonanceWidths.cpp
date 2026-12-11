@@ -245,16 +245,6 @@ double MesonResonance::CKM2(int id_1, int id_2) {
     return coupSMPtr->V2CKMid(up_quark, down_quark);
 }
 
-namespace {
-
-double lambda(double a, double b, double c) {
-    auto res = sqr(a) + sqr(b) + sqr(c) - 2. * a * b - 2. * a * c - 2. * b * c;
-    if (res < 0) warn("lambda is neg");
-    return res;
-}
-
-}
-
 // branching ratio of the SM channel V -> e+ e-
 double electron_branching_ratio(Pythia8::ParticleDataEntry& particle) {
     double result = 0.;
@@ -290,7 +280,7 @@ double MesonResonance::hnl_width(Pythia8::DecayChannel const&) {
                     preFac *= idRes == pdg::J_psi ? sqr(1. - 2 * term) / 4. : sqr(1. - term);
                     widNow = preFac * electron_branching_ratio(*particlePtr) * particlePtr->mWidth();
                 } else {
-                    preFac *= (mr1 + mr2 - sqr(mr2 - mr1)) * std::sqrt(lambda(1., mr1, mr2));
+                    preFac *= (mr1 + mr2 - sqr(mr2 - mr1)) * std::sqrt(kallen(1., mr1, mr2));
                     preFac *= CKM2(idRes);
                     widNow = preFac * sqr(decay_constant(idRes));
                 }
@@ -444,7 +434,7 @@ double NeutrinoResonance::width_charged_meson(int lepton, int meson) {
     auto x_h = sqr(m_h / mHat);
     auto [up, down] = current_of(meson);
     auto width = sqr(coupSMPtr->GF() * decay_constant(meson)) * CKM2(up, down) * Pythia8::pow3(mHat) / 16. / M_PI
-        * std::sqrt(lambda(1., x_h, x_l)) * coupling(neutrino_of(lepton));
+        * std::sqrt(kallen(1., x_h, x_l)) * coupling(neutrino_of(lepton));
     if (spin_one(meson)) return width / sqr(m_h) * (sqr(1. - x_l) + x_h * (1. + x_l) - 2. * sqr(x_h));
     return width * (sqr(1. - x_l) - x_h * (1. + x_l));
 }

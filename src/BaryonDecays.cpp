@@ -78,10 +78,6 @@ Matrix slash(Pythia8::Vec4 const& v) {
     return Complex(v.e()) * gamma[0] - Complex(v.px()) * gamma[1] - Complex(v.py()) * gamma[2] - Complex(v.pz()) * gamma[3];
 }
 
-double kallen(double a, double b, double c) {
-    return sqr(a) + sqr(b) + sqr(c) - 2. * a * b - 2. * a * c - 2. * b * c;
-}
-
 // --- form factors in the physical limit of the nominal fits of arXiv:1503.01421 (Lambda_b -> Lambda_c, ancillary file
 //     LambdabLambdac_results.dat) and arXiv:1611.09696 (Lambda_c -> Lambda, LambdacLambda_results.dat), with their pole
 //     masses and t_+: f(q2) = (a_0 + a_1 z + a_2 z^2) / (1 - q2 / m_pole^2), t_0 = (m_from - m_to)^2
