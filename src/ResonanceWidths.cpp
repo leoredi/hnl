@@ -119,13 +119,13 @@ void MesonResonance::add_two_body() {
     // J/psi and Upsilon -> N nubar and N nu through the neutral current (either neutrino line can be the HNL), charged
     // mesons -> N l+
     if (is_vector_quarkonium(idRes)) {
-        for (auto neutrino : heavy_neutral_leptons()) for (auto lepton : charge_leptons()) {
+        for (auto neutrino : heavy_neutral_leptons()) for (auto lepton : charged_leptons()) {
             particlePtr->addChannel(1, 0., 0, neutrino, -neutrino_of(lepton));
             particlePtr->addChannel(1, 0., 0, neutrino, neutrino_of(lepton));
         }
         return;
     }
-    for (auto neutrino : heavy_neutral_leptons()) for (auto lepton : charge_leptons()) particlePtr->addChannel(1, 0., 0, neutrino, -lepton);
+    for (auto neutrino : heavy_neutral_leptons()) for (auto lepton : charged_leptons()) particlePtr->addChannel(1, 0., 0, neutrino, -lepton);
 }
 
 void MesonResonance::add_three_body(int meson) {
@@ -134,7 +134,7 @@ void MesonResonance::add_three_body(int meson) {
     // (c -> s, d) and D0 (bbar -> ubar) l+ N
     using namespace pdg;
     if (particleDataPtr->hasAnti(meson) && idRes != B_c && !(idRes == D_s && (meson == K_0 || meson == K_star_0))) meson = -meson;
-    for (auto neutrino : heavy_neutral_leptons()) for (auto lepton : charge_leptons()) {
+    for (auto neutrino : heavy_neutral_leptons()) for (auto lepton : charged_leptons()) {
         particlePtr->addChannel(1, 0., 0, neutrino, - lepton, meson);
         // K_L, K_S = (K0 -+ Kbar0) / sqrt(2) decay equally into pi- l+ N and pi+ l- N
         if (!particleDataPtr->hasAnti(idRes)) particlePtr->addChannel(1, 0., 0, neutrino, lepton, particleDataPtr->hasAnti(meson) ? -meson : meson);
@@ -494,16 +494,16 @@ double NeutrinoResonance::remainder_neutral(int neutrino, int quark) {
 bool NeutrinoResonance::allowCalc() {
     mHat = particlePtr->m0(); // init() sets it only after allowCalc()
     particlePtr->clearChannels();
-    for (auto lepton : charge_leptons()) {
-        for (auto lepton_2 : charge_leptons()) if (lepton_2 != lepton) particlePtr->addChannel(1, 0., 94, -lepton_2, neutrino_of(lepton_2), lepton);
+    for (auto lepton : charged_leptons()) {
+        for (auto lepton_2 : charged_leptons()) if (lepton_2 != lepton) particlePtr->addChannel(1, 0., 94, -lepton_2, neutrino_of(lepton_2), lepton);
         for (auto [up, down] : charged_currents()) {
             for (auto meson : charged_current_mesons(up, down)) particlePtr->addChannel(1, 0., 0, lepton, meson);
             particlePtr->addChannel(1, 0., 94, -down, up, lepton);
         }
     }
-    for (auto neutrino : neutral_leptons()) {
-        for (auto neutrino_2 : neutral_leptons()) particlePtr->addChannel(1, 0., 0, neutrino, neutrino_2, -neutrino_2);
-        for (auto lepton : charge_leptons()) particlePtr->addChannel(1, 0., 0, neutrino, lepton, -lepton);
+    for (auto neutrino : light_neutrinos()) {
+        for (auto neutrino_2 : light_neutrinos()) particlePtr->addChannel(1, 0., 0, neutrino, neutrino_2, -neutrino_2);
+        for (auto lepton : charged_leptons()) particlePtr->addChannel(1, 0., 0, neutrino, lepton, -lepton);
         for (auto meson : neutral_current_mesons()) particlePtr->addChannel(1, 0., 0, neutrino, meson);
         for (auto quark : neutral_currents()) particlePtr->addChannel(1, 0., 93, neutrino, quark, -quark);
     }

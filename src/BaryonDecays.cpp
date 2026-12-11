@@ -266,7 +266,7 @@ void BaryonResonance::add_channels() {
     using namespace pdg;
     // b baryons: Lambda_b -> Lambda_c, p (b -> c, u), Xi_b -> Xi_c with the Lambda_b -> Lambda_c form factors (flavour SU(3))
     int charmed = idRes == Lambda_b ? Lambda_c : idRes == Xi_b_minus ? Xi_c_0 : idRes == Xi_b_0 ? Xi_c_plus : 0;
-    if (charmed) for (auto neutrino : heavy_neutral_leptons()) for (auto lepton : charge_leptons()) {
+    if (charmed) for (auto neutrino : heavy_neutral_leptons()) for (auto lepton : charged_leptons()) {
         particlePtr->addChannel(1, 0., 0, neutrino, lepton, charmed);
         if (idRes == Lambda_b) particlePtr->addChannel(1, 0., 0, neutrino, lepton, proton);
     }

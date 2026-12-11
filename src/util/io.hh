@@ -5,6 +5,8 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "util/container.hh" // printing of pairs, arrays, vectors and maps
+
 namespace hnl {
 
 inline void print() {

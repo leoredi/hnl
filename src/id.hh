@@ -1,10 +1,8 @@
 #pragma once
 
-#include <cmath>
-#include <string>
+#include <cstdlib>
 #include <vector>
 
-#include "util/container.hh"
 #include "util/io.hh"
 
 namespace hnl {
@@ -40,7 +38,7 @@ enum : int {
 };
 }
 
-const int heavy_neutral_lepton = pdg::N_tau; // the default HNL
+constexpr int heavy_neutral_lepton = pdg::N_tau; // the default HNL
 
 inline bool is_heavy_neutral_lepton(int id) {
     return id == pdg::N_e || id == pdg::N_mu || id == pdg::N_tau;
@@ -59,21 +57,16 @@ inline int neutrino_of(int charged_lepton) {
     return charged_lepton + 1;
 }
 
-inline auto neutrino_coupling = [](double factor) {
+// each HNL mixes only with the light neutrino of its own flavour, with |U|^2 = factor
+inline auto neutrino_coupling(double factor) {
     return [factor](int id_heavy, int id_light) -> double {
-        if (!is_heavy_neutral_lepton(id_heavy)) {
-            print(id_heavy, "is not a heavy neutrino");
-            return 0;
+        if (!is_heavy_neutral_lepton(id_heavy) || !is_light_neutrino(id_light)) {
+            warn("no mixing of", id_heavy, "with", id_light);
+            return 0.;
         }
-        if (!is_light_neutrino(id_light)) {
-            print(id_light, "is not a light neutrino");
-            return 0;
-        }
-        auto id = id_heavy - (pdg::N_e - pdg::nu_e) - id_light;
-        return id == 0 ? factor : 0; // each HNL mixes only with its own flavour
-        // all flavours: return id == 0 || std::abs(id) == 2 || std::abs(id) == 4 ? factor : 0;
+        return id_heavy - (pdg::N_e - pdg::nu_e) == id_light ? factor : 0.;
     };
-};
+}
 
 // one HNL (id) mixing with nu_e, nu_mu and nu_tau with |U_e|^2, |U_mu|^2 and |U_tau|^2; the other HNLs do not mix
 inline auto mixing(int id, double U_e2, double U_mu2, double U_tau2) {
@@ -88,50 +81,12 @@ inline std::vector<int> heavy_neutral_leptons() {
     return {pdg::N_e, pdg::N_mu, pdg::N_tau};
 }
 
-inline std::string pythia_hnl_name(int hnl) {
-    switch (hnl) {
-        case pdg::N_e : return "nu_Re";
-        case pdg::N_mu : return "nu_Rmu";
-        case pdg::N_tau : return "nu_Rtau";
-        default : warn("not an hnl");
-    }
-    return "";
-}
-
 inline std::vector<int> light_neutrinos() {
     return {pdg::nu_e, pdg::nu_mu, pdg::nu_tau};
 }
 
-inline std::vector<int> neutral_leptons() {
-    return light_neutrinos();
-}
-
-inline std::vector<int> charge_leptons() {
+inline std::vector<int> charged_leptons() {
     return {pdg::electron, pdg::muon, pdg::tau};
-}
-
-inline std::vector<int> leptons() {
-    return neutral_leptons() + charge_leptons();
-}
-
-inline std::vector<int> down_type() {
-    return {pdg::down, pdg::strange, pdg::bottom};
-}
-
-inline std::vector<int> up_type() {
-    return {pdg::up, pdg::charm, pdg::top};
-}
-
-inline std::vector<int> quarks() {
-    return down_type() + up_type();
-}
-
-inline std::vector<int> fermions() {
-    return quarks() + leptons();
-}
-
-inline bool is_charge_lepton(int id) {
-    return is_lepton(id) && id % 2 == 1;
 }
 
 inline bool is_quark(int id) {
@@ -160,24 +115,12 @@ inline bool is_vector_quarkonium(int id) {
     return id == pdg::J_psi || id == pdg::Upsilon;
 }
 
-inline bool is_B_c_star(int id) {
-    return id == pdg::B_c_star;
-}
-
 inline bool is_B_c(int id) {
     return id == pdg::B_c;
 }
 
-inline bool is_B_s_star(int id) {
-    return id == pdg::B_s_star;
-}
-
 inline bool is_B_s(int id) {
     return id == pdg::B_s;
-}
-
-inline bool is_B_star(int id) {
-    return id == pdg::B_star_0 || id == pdg::B_star_plus;
 }
 
 inline bool is_B(int id) {
@@ -218,10 +161,6 @@ inline bool is_pi(int id) {
 
 inline bool is_eta(int id) {
     return id == pdg::eta || id == pdg::eta_prime;
-}
-
-inline bool is_neutral_Kaon(int id) {
-    return id == pdg::K_L || id == pdg::K_S || id == pdg::K_0;
 }
 
 }
