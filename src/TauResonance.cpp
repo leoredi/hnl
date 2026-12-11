@@ -9,7 +9,6 @@
 
 #include "Pythia8/Pythia.h"
 
-#include "PhysicsInputs.hh"
 #include "ResonanceWidths.hh"
 #include "id.hh"
 #include "util/math.hh"
@@ -57,16 +56,10 @@ double tau_leptonic_width(double m_tau, double m_a, double m_b, double m_c) {
     return integral / (Pythia8::pow3(2. * M_PI) * 32. * Pythia8::pow3(m_tau));
 }
 
-TauResonance::TauResonance(Pythia8::Pythia& pythia, std::function<double (int id_heavy, int id_light)> const& neutrino_coupling_) :
-    neutrino_coupling(neutrino_coupling_) {
-    set_physics_inputs(pythia);
-    initBasic(pdg::tau);
-    particlePtr = pythia.particleData.particleDataEntryPtr(idRes);
-    tau0_sm = particlePtr->tau0();
-}
+TauResonance::TauResonance(Pythia8::Pythia& pythia, Coupling const& neutrino_coupling_) :
+    Resonance(pythia, neutrino_coupling_, pdg::tau) {}
 
 bool TauResonance::init(Pythia8::Info* infoPtrIn) {
-    sum = 0.;
     // The SM channels carry the tau decay matrix elements of TauDecays (meMode 1521 to 1561), which
     // ResonanceWidths::init() reports as not acceptable for a resonance; calcWidth() gives them their stored widths, as
     // init() does for meMode >= 100. Hide the meModes from init() and restore them for the decays.
@@ -75,65 +68,42 @@ bool TauResonance::init(Pythia8::Info* infoPtrIn) {
         me_modes.emplace_back(i, particlePtr->channel(i).meMode());
         particlePtr->channel(i).meMode(0);
     }
-    bool initialised = ResonanceWidths::init(infoPtrIn);
+    bool initialised = Resonance::init(infoPtrIn);
     for (auto [i, me_mode] : me_modes) particlePtr->channel(i).meMode(me_mode);
-    if (!initialised) return false;
-    // as MesonResonance: width SM plus HNL channels, the channels open for the particle add up to one
-    double width = tau_to_Gamma(tau0_sm) + sum;
-    particlePtr->rescaleBR(particlePtr->mWidth() / width);
-    particlePtr->setMWidth(width, false);
-    particlePtr->setTau0(Gamma_to_tau(width));
-    return true;
-}
-
-bool TauResonance::initBSM() {
-    particlePtr->setTau0(tau0_sm); // the previous init() has changed it
-    particlePtr->setMWidth(tau_to_Gamma(tau0_sm));
-    particlePtr->setIsResonance(false);
-    particlePtr->setMayDecay(true);
-    return true;
+    return initialised;
 }
 
 // for each HNL: tau- -> N pi-, N K-, N rho-, N K*-, N l- nubar_l through its mixing with nu_tau, tau- -> nu_tau l- N
 // through its mixing with nu_e or nu_mu; channels without the mixing get zero width
-bool TauResonance::allowCalc() {
-    if (channels_added) return true; // init() runs in the constructor of Pythia's resonance list and in pythia.init()
+void TauResonance::add_channels() {
     for (auto neutrino : heavy_neutral_leptons()) {
         for (auto meson : {pdg::pi_plus, pdg::K_plus, pdg::rho_plus, pdg::K_star_plus}) particlePtr->addChannel(1, 0., 0, neutrino, -meson);
         for (auto lepton : {pdg::electron, pdg::muon}) particlePtr->addChannel(1, 0., 0, neutrino, lepton, -neutrino_of(lepton));
         for (auto lepton : {pdg::electron, pdg::muon}) particlePtr->addChannel(1, 0., 0, pdg::nu_tau, lepton, neutrino);
     }
-    channels_added = true;
-    return true;
 }
 
-void TauResonance::calcWidth(bool) {
-    auto const& channel = particlePtr->channel(iChannel);
-    if (!has_neutrino(channel)) { // SM channel, keeps its width
-        widNow = GammaRes * channel.bRatio();
-        return;
-    }
-    widNow = 0.;
+double TauResonance::hnl_width(Pythia8::DecayChannel const& channel) {
     double m_tau = particleDataPtr->m0(idRes);
     double G_F2 = sqr(coupSMPtr->GF());
     if (channel.multiplicity() == 2) { // N h
         int neutrino = channel.product(0), meson = std::abs(channel.product(1));
         double coupling = neutrino_coupling(neutrino, pdg::nu_tau);
-        if (coupling <= 0.) return;
+        if (coupling <= 0.) return 0.;
         double V2 = coupSMPtr->V2CKMid(pdg::up, meson == pdg::pi_plus || meson == pdg::rho_plus ? pdg::down : pdg::strange);
-        widNow = G_F2 * V2 * coupling * tau_meson_width(m_tau, particleDataPtr->m0(neutrino), meson, particleDataPtr->m0(meson));
-    } else if (is_heavy_neutral_lepton(channel.product(0))) { // N l nubar_l
+        return G_F2 * V2 * coupling * tau_meson_width(m_tau, particleDataPtr->m0(neutrino), meson, particleDataPtr->m0(meson));
+    }
+    if (is_heavy_neutral_lepton(channel.product(0))) { // N l nubar_l
         int neutrino = channel.product(0), lepton = channel.product(1);
         double coupling = neutrino_coupling(neutrino, pdg::nu_tau);
-        if (coupling <= 0.) return;
-        widNow = G_F2 * coupling * tau_leptonic_width(m_tau, particleDataPtr->m0(neutrino), particleDataPtr->m0(lepton), 0.);
-    } else { // nu_tau l N
-        int lepton = channel.product(1), neutrino = channel.product(2);
-        double coupling = neutrino_coupling(neutrino, neutrino_of(lepton));
-        if (coupling <= 0.) return;
-        widNow = G_F2 * coupling * tau_leptonic_width(m_tau, 0., particleDataPtr->m0(lepton), particleDataPtr->m0(neutrino));
+        if (coupling <= 0.) return 0.;
+        return G_F2 * coupling * tau_leptonic_width(m_tau, particleDataPtr->m0(neutrino), particleDataPtr->m0(lepton), 0.);
     }
-    sum += widNow;
+    // nu_tau l N
+    int lepton = channel.product(1), neutrino = channel.product(2);
+    double coupling = neutrino_coupling(neutrino, neutrino_of(lepton));
+    if (coupling <= 0.) return 0.;
+    return G_F2 * coupling * tau_leptonic_width(m_tau, 0., particleDataPtr->m0(lepton), particleDataPtr->m0(neutrino));
 }
 
 }

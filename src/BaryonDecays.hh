@@ -1,15 +1,8 @@
 #pragma once
 
 #include <array>
-#include <functional>
-
-#include "Pythia8/ResonanceWidths.h"
-
+#include "Resonance.hh"
 #include "id.hh"
-
-namespace Pythia8{
-    class Pythia;
-}
 
 namespace hnl
 {
@@ -38,20 +31,12 @@ double lambda_b_proton_width(double m_b, double m_u, double m_l, double m_N);
 double lambda_c_width(double m_c, double m_s, double m_l, double m_N);
 
 // Lambda_b with its HNL channels Lambda_b -> Lambda_c+ l- N, or Lambda_c+ with Lambda_c+ -> Lambda l+ N (id_from = pdg::Lambda_c);
-// width SM plus HNL, as MesonResonance
-struct BaryonResonance : public Pythia8::ResonanceWidths {
-    BaryonResonance(Pythia8::Pythia& pythia, std::function<double (int id_heavy, int id_light)> const& neutrino_coupling_, int id_from = pdg::Lambda_b);
-    bool init(Pythia8::Info* infoPtrIn) override;
+// width SM plus HNL (Resonance)
+struct BaryonResonance : public Resonance {
+    BaryonResonance(Pythia8::Pythia& pythia, Coupling const& neutrino_coupling_, int id_from = pdg::Lambda_b);
 protected:
-    bool initBSM() override;
-    bool allowCalc() override;
-    void calcWidth(bool called_from_init = false) override;
-private:
-    std::function<double (int id_heavy, int id_light)> neutrino_coupling;
-    Pythia8::ParticleDataEntryPtr particlePtr;
-    double sum = 0.;
-    bool channels_added = false;
-    double tau0_sm;
+    void add_channels() override;
+    double hnl_width(Pythia8::DecayChannel const& channel) override;
 };
 
 }

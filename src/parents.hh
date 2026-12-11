@@ -42,7 +42,7 @@ inline bool is_baryon_parent(int id) {
 }
 
 // gives the parent its HNL channels: TauResonance, BaryonResonance or MesonResonance
-inline void add_hnl_channels(Pythia8::Pythia& pythia, std::function<double (int id_heavy, int id_light)> const& coupling, int parent) {
+inline void add_hnl_channels(Pythia8::Pythia& pythia, Coupling const& coupling, int parent) {
     if (parent == pdg::tau) pythia.addResonancePtr(std::make_shared<TauResonance>(pythia, coupling));
     else if (is_baryon_parent(parent)) pythia.addResonancePtr(std::make_shared<BaryonResonance>(pythia, coupling, parent));
     else pythia.addResonancePtr(std::make_shared<MesonResonance>(pythia, coupling, parent));

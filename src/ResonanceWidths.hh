@@ -3,6 +3,7 @@
 #include <functional>
 #include "Pythia8/ResonanceWidths.h"
 #include "Pythia8/StandardModel.h"
+#include "Resonance.hh"
 #include "ThreeBodyWidth.hh"
 
 namespace Pythia8{
@@ -15,15 +16,14 @@ namespace hnl
 // decay constant of a meson in the conventions of 1805.08567: f [GeV] of the pseudoscalars, g_V = f_V m_V [GeV^2] of the vectors
 double decay_constant(int id);
 
-struct MesonResonance : public Pythia8::ResonanceWidths {
-    MesonResonance(Pythia8::Pythia& pythia, std::function<double (int id_heavy, int id_light)> const& neutrino_coupling_, int id_from);
-    Pythia8::ParticleDataEntry & calculate_widths();
-    bool init(Pythia8::Info* infoPtrIn) override;
+// a meson with its HNL channels: two-body P -> N l and V -> N nu, three-body P -> M l N; widths of arXiv:1805.08567
+struct MesonResonance : public Resonance {
+    MesonResonance(Pythia8::Pythia& pythia, Coupling const& neutrino_coupling_, int id_from);
 protected:
-    virtual bool initBSM() override;
-    virtual bool allowCalc() override;
-    virtual void initConstants() override;
-    virtual void calcWidth(bool called_from_init = false) override;
+    bool initBSM() override;
+    void initConstants() override;
+    void add_channels() override;
+    double hnl_width(Pythia8::DecayChannel const& channel) override;
 private:
     bool can_two_body();
     bool can_three_body(int meson);
@@ -32,19 +32,12 @@ private:
     std::vector<int> mesons();
     double CKM2(int id);
     double CKM2(int id_1, int id_2);
-private:
-    std::function<double (int id_heavy, int id_light)> neutrino_coupling;
     MesonThreeBodyWidth three_body_width;
-    Pythia8::ParticleDataEntryPtr particlePtr; // the base class only keeps a weak_ptr
-    double sum = 0.;
-    bool channels_added = false;
-    double tau0_sm;
-    double width_sm;
 };
 
 struct NeutrinoResonance : public Pythia8::ResonanceWidths {
     // majorana: also the charge conjugated decays, which doubles the width; otherwise only N -> l- X+ and N -> nu X
-    NeutrinoResonance(Pythia8::Pythia& pythia, std::function<double (int id_heavy, int id_light)> const& coupling, double mass, int id, bool majorana_ = true);
+    NeutrinoResonance(Pythia8::Pythia& pythia, Coupling const& coupling, double mass, int id, bool majorana_ = true);
     Pythia8::ParticleDataEntry & calculate_widths();
     // Pythia's ResonanceWidths::init() refuses masses below MASSMIN = 0.1 GeV; there the widths come from calculate_widths()
     bool init(Pythia8::Info* infoPtrIn) override;
@@ -72,7 +65,7 @@ private:
     double remainder_charged(int lepton, int up, int down);
     double remainder_neutral(int neutrino, int quark);
 private:
-    std::function<double (int id_heavy, int id_light)> neutrino_coupling;
+    Coupling neutrino_coupling;
     NeutrinoThreeBodyWidth three_body_width;
     Pythia8::AlphaStrong alpha_strong;
     bool majorana;

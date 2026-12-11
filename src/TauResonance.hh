@@ -1,13 +1,8 @@
 #pragma once
 
-#include <functional>
-
 #include "Pythia8/Basics.h"
-#include "Pythia8/ResonanceWidths.h"
 
-namespace Pythia8 {
-class Pythia;
-}
+#include "Resonance.hh"
 
 namespace hnl {
 
@@ -24,20 +19,13 @@ double tau_leptonic_matrix_element(Pythia8::Vec4 const& p, Pythia8::Vec4 const& 
 // Gamma(tau -> a b c) / (G_F^2 |U|^2) [GeV^5] of that matrix element; m_tau^5 / (192 pi^3) for massless products
 double tau_leptonic_width(double m_tau, double m_a, double m_b, double m_c);
 
-// tau with its HNL channels; width SM plus HNL, as MesonResonance and BaryonResonance
-struct TauResonance : public Pythia8::ResonanceWidths {
-    TauResonance(Pythia8::Pythia& pythia, std::function<double (int id_heavy, int id_light)> const& neutrino_coupling_);
+// tau with its HNL channels; width SM plus HNL (Resonance)
+struct TauResonance : public Resonance {
+    TauResonance(Pythia8::Pythia& pythia, Coupling const& neutrino_coupling_);
     bool init(Pythia8::Info* infoPtrIn) override;
 protected:
-    bool initBSM() override;
-    bool allowCalc() override;
-    void calcWidth(bool called_from_init = false) override;
-private:
-    std::function<double (int id_heavy, int id_light)> neutrino_coupling;
-    Pythia8::ParticleDataEntryPtr particlePtr;
-    double sum = 0.;
-    bool channels_added = false;
-    double tau0_sm;
+    void add_channels() override;
+    double hnl_width(Pythia8::DecayChannel const& channel) override;
 };
 
 }

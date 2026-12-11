@@ -1,4 +1,3 @@
-#include "PhysicsInputs.hh"
 #include <cmath>
 #include <complex>
 #include <vector>
@@ -264,35 +263,10 @@ double lambda_c_width(double m_c, double m_s, double m_l, double m_N) {
     return baryon_width(lambda_c_matrix_element, m_c, m_s, m_l, m_N);
 }
 
-BaryonResonance::BaryonResonance(Pythia8::Pythia& pythia, std::function<double (int id_heavy, int id_light)> const& neutrino_coupling_, int id_from) :
-    neutrino_coupling(neutrino_coupling_) {
-    set_physics_inputs(pythia);
-    initBasic(id_from);
-    particlePtr = pythia.particleData.particleDataEntryPtr(idRes);
-    tau0_sm = particlePtr->tau0();
-}
+BaryonResonance::BaryonResonance(Pythia8::Pythia& pythia, Coupling const& neutrino_coupling_, int id_from) :
+    Resonance(pythia, neutrino_coupling_, id_from) {}
 
-bool BaryonResonance::init(Pythia8::Info* infoPtrIn) {
-    sum = 0.;
-    if (!ResonanceWidths::init(infoPtrIn)) return false;
-    // as MesonResonance: width SM plus HNL channels, the channels open for the particle add up to one
-    double width = tau_to_Gamma(tau0_sm) + sum;
-    particlePtr->rescaleBR(particlePtr->mWidth() / width);
-    particlePtr->setMWidth(width, false);
-    particlePtr->setTau0(Gamma_to_tau(width));
-    return true;
-}
-
-bool BaryonResonance::initBSM() {
-    particlePtr->setTau0(tau0_sm); // the previous init() has changed it
-    particlePtr->setMWidth(tau_to_Gamma(tau0_sm));
-    particlePtr->setIsResonance(false);
-    particlePtr->setMayDecay(true);
-    return true;
-}
-
-bool BaryonResonance::allowCalc() {
-    if (channels_added) return true; // init() runs in the constructor of Pythia's resonance list and in pythia.init()
+void BaryonResonance::add_channels() {
     using namespace pdg;
     // b baryons: Lambda_b -> Lambda_c, p (b -> c, u), Xi_b -> Xi_c with the Lambda_b -> Lambda_c form factors (flavour SU(3))
     int charmed = idRes == Lambda_b ? Lambda_c : idRes == Xi_b_minus ? Xi_c_0 : idRes == Xi_b_0 ? Xi_c_plus : 0;
@@ -302,26 +276,17 @@ bool BaryonResonance::allowCalc() {
     }
     if (idRes == Lambda_c) for (auto neutrino : heavy_neutral_leptons()) for (auto lepton : {electron, muon})
         particlePtr->addChannel(1, 0., 0, neutrino, -lepton, Lambda);
-    channels_added = true;
-    return true;
 }
 
-void BaryonResonance::calcWidth(bool) {
-    auto const& channel = particlePtr->channel(iChannel);
-    if (!has_neutrino(channel)) { // SM channel, keeps its width
-        widNow = GammaRes * channel.bRatio();
-        return;
-    }
+double BaryonResonance::hnl_width(Pythia8::DecayChannel const& channel) {
     int neutrino = std::abs(channel.product(0)), lepton = std::abs(channel.product(1)), baryon = std::abs(channel.product(2));
     double coupling = neutrino_coupling(neutrino, neutrino_of(lepton));
-    widNow = 0.;
-    if (coupling <= 0.) return;
+    if (coupling <= 0.) return 0.;
     double m_from = particleDataPtr->m0(idRes), m_to = particleDataPtr->m0(baryon), m_l = particleDataPtr->m0(lepton), m_N = particleDataPtr->m0(neutrino);
     using namespace pdg;
-    widNow = sqr(coupSMPtr->GF()) * coupling * (idRes == Lambda_c ? coupSMPtr->V2CKMid(charm, strange) * lambda_c_width(m_from, m_to, m_l, m_N)
+    return sqr(coupSMPtr->GF()) * coupling * (idRes == Lambda_c ? coupSMPtr->V2CKMid(charm, strange) * lambda_c_width(m_from, m_to, m_l, m_N)
                                               : baryon == proton ? coupSMPtr->V2CKMid(up, bottom) * lambda_b_proton_width(m_from, m_to, m_l, m_N)
                                               : coupSMPtr->V2CKMid(charm, bottom) * lambda_b_width(m_from, m_to, m_l, m_N));
-    sum += widNow;
 }
 
 }

@@ -6,7 +6,7 @@
 
 using namespace hnl;
 
-std::vector<std::string> get_table(std::function<double (int id_heavy, int id_light)> const& coupling, double mass, int id) {
+std::vector<std::string> get_table(Coupling const& coupling, double mass, int id) {
     Pythia8::Pythia pythia(hnl::xml_dir(), false);
     pythia.readString("Beams:idA = " + std::to_string(pdg::proton));
     pythia.readString("Beams:idB = " + std::to_string(pdg::proton));

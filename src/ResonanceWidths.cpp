@@ -106,37 +106,12 @@ bool MesonResonance::can_three_body(int meson) {
     return qs_1.first == qs_2.first || qs_1.first == qs_2.second || qs_1.second == qs_2.second || qs_1.second == qs_2.first;
 }
 
-MesonResonance::MesonResonance(Pythia8::Pythia& pythia, std::function<double (int id_heavy, int id_light)> const& neutrino_coupling_, int id_from) :
-    neutrino_coupling(neutrino_coupling_) {
-    set_physics_inputs(pythia);
-    initBasic(id_from);
-    particlePtr = pythia.particleData.particleDataEntryPtr(idRes);
-    tau0_sm = particlePtr->tau0();
-    width_sm = particlePtr->mWidth();
-}
-
-bool MesonResonance::init(Pythia8::Info* infoPtrIn) {
-    sum = 0.;
-    if (!ResonanceWidths::init(infoPtrIn)) return false;
-    // Pythia lists some decays separately for particle and antiparticle (onMode 2 and 3) and init() adds up all channels.
-    // Width: SM plus HNL channels. Branching ratios: the channels open for the particle add up to one, as in Pythia.
-    double width = (tau0_sm > 0. ? tau_to_Gamma(tau0_sm) : width_sm) + sum;
-    particlePtr->rescaleBR(particlePtr->mWidth() / width);
-    particlePtr->setMWidth(width, false);
-    particlePtr->setTau0(Gamma_to_tau(width));
-    return true;
-}
+MesonResonance::MesonResonance(Pythia8::Pythia& pythia, Coupling const& neutrino_coupling_, int id_from) :
+    Resonance(pythia, neutrino_coupling_, id_from) {}
 
 bool MesonResonance::initBSM() {
     if (idRes == pdg::K_0) warn("do not use", pdg::K_0);
-    particlePtr->setTau0(tau0_sm); // the previous init() has changed them
-    particlePtr->setMWidth(width_sm);
-    if (particlePtr->mWidth() == 0. || particlePtr->tau0() > 0.) particlePtr->setMWidth(tau_to_Gamma(particlePtr->tau0()));
-    else if (particlePtr->mWidth() > 0. || particlePtr->tau0() == 0.) particlePtr->setTau0(Gamma_to_tau(particlePtr->mWidth()));
-    else warn("neither lifetime nor width for", idRes);
-    particlePtr->setIsResonance(false);
-    particlePtr->setMayDecay(true);
-    return true;
+    return Resonance::initBSM();
 }
 
 void MesonResonance::add_two_body() {
@@ -172,12 +147,9 @@ std::vector<int> MesonResonance::mesons() {
             D_0_star_plus, D_0_star_0, D_1_prime_plus, D_1_prime_0, D_1_plus, D_1_0, D_2_star_plus, D_2_star_0, D_s0_star, D_s1_prime, D_s1, D_s2_star};
 }
 
-bool MesonResonance::allowCalc() {
-    if (channels_added) return true; // init() runs twice: in the constructor and in pythia.init()
+void MesonResonance::add_channels() {
     add_two_body();
     for (auto meson : mesons()) add_three_body(meson);
-    channels_added = true;
-    return true;
 }
 
 void MesonResonance::initConstants() {
@@ -293,28 +265,17 @@ double electron_branching_ratio(Pythia8::ParticleDataEntry& particle) {
     return result;
 }
 
-void MesonResonance::calcWidth(bool) {
-    if (!has_neutrino(particlePtr->channel(iChannel))) { // SM channel, keeps its meMode
-        widNow = GammaRes * particlePtr->channel(iChannel).bRatio();
-        return;
-    }
+double MesonResonance::hnl_width(Pythia8::DecayChannel const&) {
     auto id_lep = mult == 2 ? id2Abs : id3Abs;
     auto id_light = is_light_neutrino(id_lep) ? id_lep : neutrino_of(id_lep); // the light neutrino of the mixing
     preFac = neutrino_coupling(id1Abs, id_light) * sqr(coupSMPtr->GF()) * Pythia8::pow3(mHat) / 8. / M_PI;
-    widNow = 0.;
-    if (preFac <= 0.) {
-        particlePtr->setHasChanged(sum > 0.);
-        return;
-    }
+    if (preFac <= 0.) return 0.;
     if (!is_heavy_neutral_lepton(id1Abs)) {
         warn("the first product of", idRes, "should be an HNL:", id1Abs, id2Abs, id3Abs);
-        particlePtr->setHasChanged(sum > 0.);
-        return;
+        return 0.;
     }
-    if (mHat < mf1 + mf2 + (mult == 2 ? 0 : mf3)) {
-        particlePtr->setHasChanged(sum > 0.);
-        return;
-    }
+    if (mHat < mf1 + mf2 + (mult == 2 ? 0 : mf3)) return 0.;
+    widNow = 0.;
     switch (mult) {
         case 2 :
             if (is_heavy_neutral_lepton(id1Abs) && is_lepton(id2Abs)) {
@@ -347,30 +308,10 @@ void MesonResonance::calcWidth(bool) {
             break;
         default : warn("multiplicity", mult, "not implemented");
     }
-    sum += widNow;
+    return widNow;
 }
 
-Pythia8::ParticleDataEntry & MesonResonance::calculate_widths() {
-    initBSM();
-    allowCalc();
-    initConstants();
-    calcPreFac();
-    mHat = particlePtr->m0();
-    double widTot = 0.;
-    for (iChannel = 0; iChannel < particlePtr->sizeChannels(); ++iChannel) {
-        mult = particlePtr->channel(iChannel).multiplicity();
-        calcWidth();
-        print("Current width", widNow, "for", idRes, "to", id2Abs, "and", id1Abs, "and", id3Abs, "<------------");
-        widTot += widNow;
-        particlePtr->channel(iChannel).bRatio(widNow);
-    }
-    particlePtr->setMWidth(widTot, false);
-    particlePtr->setTau0(Gamma_to_tau(widTot));
-    particlePtr->rescaleBR();
-    return *particlePtr;
-}
-
-NeutrinoResonance::NeutrinoResonance(Pythia8::Pythia& pythia, std::function<double (int id_heavy, int id_light)> const& coupling, double mass, int id, bool majorana_) :
+NeutrinoResonance::NeutrinoResonance(Pythia8::Pythia& pythia, Coupling const& coupling, double mass, int id, bool majorana_) :
     neutrino_coupling(coupling), majorana(majorana_) {
     set_physics_inputs(pythia);
     initBasic(id);
