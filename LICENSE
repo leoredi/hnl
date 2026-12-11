@@ -2,7 +2,7 @@
                        Version 2, June 1991
 
  Copyright (C) 1989, 1991 Free Software Foundation, Inc.,
- 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
+ <https://fsf.org/>
  Everyone is permitted to copy and distribute verbatim copies
  of this license document, but changing it is not allowed.
 
@@ -255,29 +255,6 @@ make exceptions for this.  Our decision will be guided by the two goals
 of preserving the free status of all derivatives of our free software and
 of promoting the sharing and reuse of software generally.
 
-Linking exception for PYTHIA:
-In addition to the terms of the GNU General Public License (GPL) version 2 
-or later, the authors of PYTHIA grant you permission to link the PYTHIA 
-library with independent modules to produce a container or executable, 
-regardless of the license terms of these independent modules, and to copy 
-and distribute the resulting container or executable under terms of your 
-choice, provided that you also meet the terms and conditions of the license
-of each independent module used to create the executable or container.
- 
-Additional Requirements:
-  1. You must accompany the container or executable with either the complete 
-corresponding source code of PYTHIA, distributed under the terms of the GNU 
-General Public License, or instructions on how to obtain it.
-
-  2. You must ensure that users have practical means to modify or replace 
-PYTHIA in the distributed container or executable, such as by providing tools,
-instructions, or source access to rebuild the container or executable with a
-user-specified version of PYTHIA.
-
-  3. This linking exception applies only to the use of PYTHIA without 
-modification. Any modifications to PYTHIA itself must be licensed under the 
-GNU General Public License without this exception.
-
                             NO WARRANTY
 
   11. BECAUSE THE PROGRAM IS LICENSED FREE OF CHARGE, THERE IS NO WARRANTY
@@ -327,8 +304,7 @@ the "copyright" line and a pointer to where the full notice is found.
     GNU General Public License for more details.
 
     You should have received a copy of the GNU General Public License along
-    with this program; if not, write to the Free Software Foundation, Inc.,
-    51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+    with this program; if not, see <https://www.gnu.org/licenses/>.
 
 Also add information on how to contact you by electronic and paper mail.
 
@@ -352,12 +328,11 @@ necessary.  Here is a sample; alter the names:
   Yoyodyne, Inc., hereby disclaims all copyright interest in the program
   `Gnomovision' (which makes passes at compilers) written by James Hacker.
 
-  <signature of Ty Coon>, 1 April 1989
-  Ty Coon, President of Vice
+  <signature of Moe Ghoul>, 1 April 1989
+  Moe Ghoul, President of Vice
 
 This General Public License does not permit incorporating your program into
 proprietary programs.  If your program is a subroutine library, you may
 consider it more useful to permit linking proprietary applications with the
 library.  If this is what you want to do, use the GNU Lesser General
 Public License instead of this License.
-

@@ -152,4 +152,6 @@ The global-fit \|V_cb\| and \|V_ub\| are above the exclusive values of the B -> 
 
 ## Licence
 
-GNU General Public License, version 2 or (at your option) any later version (`COPYING`), as Pythia 8.
+Copyright (C) 2018-2026 Jan Hajer, Federico Leo Redi
+
+GNU General Public License, version 2 or (at your option) any later version (`LICENSE`), as Pythia 8.
