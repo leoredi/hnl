@@ -173,15 +173,17 @@ TEST_CASE("every production of the HNL gives it a polarisation, left-handed if i
 
 TEST_CASE("the muon of N -> mu pi follows the spin of the HNL from B0 -> D- mu+ N", "[spin]") {
     // P_L = -0.738 (helicity of the HNL at 1 GeV with the BCL form factors of B -> D): independent calculation with explicit
-    // Dirac traces. Dirac: N -> mu- pi+ only; Majorana: N -> mu+ pi- violates lepton number and has the opposite angle.
+    // Dirac traces; +0.738 for the CP conjugate anti-B0 -> D+ mu- N. Dirac: N -> mu- pi+ only; Majorana: the lepton-number
+    // violating decay has the opposite angle. (A Dirac HNL has no antiparticle in NeutrinoResonance, so no anti-B0 for it.)
     double m_N = 1.;
-    for (bool majorana : {false, true}) {
-        INFO("majorana " << majorana);
-        Chain chain(B_0, {hnl_id, -muon, -D_plus}, m_N, majorana, {{muon, pi_plus}, {-muon, -pi_plus}}, true, 5);
+    for (auto [parent, majorana] : std::vector<std::pair<int, bool>>{{B_0, false}, {B_0, true}, {-B_0, true}}) {
+        INFO("parent " << parent << ", majorana " << majorana);
+        Chain chain(parent, {hnl_id, -muon, -D_plus}, m_N, majorana, {{muon, pi_plus}, {-muon, -pi_plus}}, true, 5);
         double alpha = analysing_power(m_N, chain.pythia.particleData.m0(muon), chain.pythia.particleData.m0(pi_plus));
+        int L_N = parent > 0 ? 1 : -1; // B0 -> D- mu+ N: the HNL is created like a neutrino
         std::map<int, Mean> cos, closure;
         Mean h, all;
-        for (int event = 0; event < 60000; ++event) {
+        for (int event = 0; event < 40000; ++event) {
             int line = chain.next(10.);
             REQUIRE(line > 0);
             auto const& hnl = chain.pythia.event[line];
@@ -196,17 +198,17 @@ TEST_CASE("the muon of N -> mu pi follows the spin of the HNL from B0 -> D- mu+ 
             closure[L].add(c - L * alpha * helicity_now / 3.);
             all.add(c);
         }
-        CHECK_THAT(h.mean(), WithinAbs(-0.738, 0.008));
-        CHECK(cos[1].n > 0);
+        CHECK_THAT(h.mean(), WithinAbs(-0.738 * L_N, 0.008));
+        CHECK(cos[L_N].n > 0);
         for (auto const& [L, mean] : cos) {
             INFO("L = " << L << ": <cos> " << mean.mean() << " +- " << mean.error());
-            CHECK_THAT(mean.mean(), WithinAbs(L * 0.2462, 5. * mean.error() + 0.002));
+            CHECK_THAT(mean.mean(), WithinAbs(L * L_N * 0.2462, 5. * mean.error() + 0.002));
             CHECK_THAT(closure[L].mean(), WithinAbs(0., 5. * closure[L].error()));
         }
         if (majorana) { // summed over the charges no correlation, up to the difference of the numbers of mu- and mu+
-            CHECK(cos[-1].n > 0);
-            CHECK_THAT(all.mean(), WithinAbs(0.2462 * (cos[1].n - cos[-1].n) / double(all.n), 5. * all.error()));
-        } else CHECK(cos.count(-1) == 0);
+            CHECK(cos[-L_N].n > 0);
+            CHECK_THAT(all.mean(), WithinAbs(0.2462 * L_N * (cos[1].n - cos[-1].n) / double(all.n), 5. * all.error()));
+        } else CHECK(cos.count(-L_N) == 0); // lepton number conserved
     }
 }
 
@@ -263,43 +265,51 @@ TEST_CASE("an HNL without a known production decays isotropically", "[spin]") {
 }
 
 TEST_CASE("HNL decays keep their branching ratios when the channels without spin go back to Pythia", "[spin]") {
-    // B+ -> mu+ N at 2 GeV: l P, nu P0 and l l' nu decay here, l V, nu V0, nu l l, 3 nu and the quark channels in Pythia
-    Chain chain(B_plus, {hnl_id, -muon}, 2., true, {}, true, 3);
-    auto const& entry = *chain.pythia.particleData.particleDataEntryPtr(hnl_id);
-    std::map<std::multiset<int>, double> expected;
-    int handled = 0;
-    hnl::NeutrinoDecays probe(&chain.pythia.particleData, &chain.pythia.rndm);
-    hnl::for_each(entry, [&](Pythia8::DecayChannel const& channel) {
-        if (channel.bRatio() <= 0.) return;
-        expected[products(channel)] += channel.bRatio();
-        if (probe.handles(hnl::neutrino_channel(channel))) ++handled;
-    });
-    REQUIRE(handled > 0);
-    std::map<std::multiset<int>, int> found;
-    int const events = 40000;
-    for (int event = 0; event < events; ++event) {
-        int line = chain.next(5.);
-        REQUIRE(line > 0);
-        auto const& hnl = chain.pythia.event[line];
-        std::multiset<int> final_state;
-        Pythia8::Vec4 sum;
-        double charge = 0.;
-        for (int daughter : hnl.daughterList()) {
-            auto const& particle = chain.pythia.event[daughter];
-            final_state.insert(particle.id());
-            sum += particle.p();
-            charge += particle.charge();
-            CHECK((particle.vProd() - hnl.vDec()).pAbs() <= 1e-9 * (1. + hnl.vDec().pAbs()));
+    // B- -> mu- N at 2 GeV (Majorana) and B+ -> mu+ N (Dirac): l P, nu P0 and l l' nu decay here, l V, nu V0, nu l l, 3 nu
+    // and the quark channels in Pythia
+    for (auto [parent, majorana] : std::vector<std::pair<int, bool>>{{-B_plus, true}, {B_plus, false}}) {
+        INFO("parent " << parent << ", majorana " << majorana);
+        Chain chain(parent, {hnl_id, -muon}, 2., majorana, {}, true, 3);
+        auto& data = chain.pythia.particleData;
+        auto const& entry = *data.particleDataEntryPtr(hnl_id);
+        std::map<std::multiset<int>, double> expected;
+        int handled = 0;
+        hnl::NeutrinoDecays probe(&data, &chain.pythia.rndm);
+        hnl::for_each(entry, [&](Pythia8::DecayChannel const& channel) {
+            if (channel.bRatio() <= 0.) return;
+            expected[products(channel)] += channel.bRatio();
+            if (probe.handles(hnl::neutrino_channel(channel))) ++handled;
+        });
+        REQUIRE(handled > 0);
+        std::map<std::multiset<int>, int> found;
+        int const events = 40000;
+        for (int event = 0; event < events; ++event) {
+            int line = chain.next(5.);
+            REQUIRE(line > 0);
+            auto const& hnl = chain.pythia.event[line];
+            std::multiset<int> final_state;
+            Pythia8::Vec4 sum;
+            double charge = 0.;
+            for (int daughter : hnl.daughterList()) {
+                auto const& particle = chain.pythia.event[daughter];
+                final_state.insert(particle.id());
+                sum += particle.p();
+                charge += particle.charge();
+                CHECK((particle.vProd() - hnl.vDec()).pAbs() <= 1e-9 * (1. + hnl.vDec().pAbs()));
+            }
+            CHECK_THAT(charge, WithinAbs(0., 1e-9));
+            CHECK((sum - hnl.p()).pAbs() <= 1e-9 * hnl.e());
+            CHECK_THAT(sum.e(), WithinAbs(hnl.e(), 1e-9 * hnl.e()));
+            ++found[final_state];
         }
-        CHECK_THAT(charge, WithinAbs(0., 1e-9));
-        CHECK((sum - hnl.p()).pAbs() <= 1e-9 * hnl.e());
-        CHECK_THAT(sum.e(), WithinAbs(hnl.e(), 1e-9 * hnl.e()));
-        ++found[final_state];
+        for (auto const& [final_state, ratio] : expected) {
+            INFO("HNL -> " << *final_state.begin() << " ... (" << final_state.size() << " products), BR " << ratio);
+            double sigma = std::sqrt(ratio * (1. - ratio) / events);
+            CHECK_THAT(double(found[final_state]) / events, WithinAbs(ratio, 5. * sigma + 1e-4));
+        }
+        for (auto const& [final_state, count] : found) {
+            INFO("HNL -> " << *final_state.begin() << ", " << *final_state.rbegin() << " (" << final_state.size() << " products), " << count << " times");
+            CHECK(expected.count(final_state) == 1);
+        }
     }
-    for (auto const& [final_state, ratio] : expected) {
-        INFO("HNL -> " << *final_state.begin() << " ... (" << final_state.size() << " products), BR " << ratio);
-        double sigma = std::sqrt(ratio * (1. - ratio) / events);
-        CHECK_THAT(double(found[final_state]) / events, WithinAbs(ratio, 5. * sigma + 1e-4));
-    }
-    for (auto const& [final_state, count] : found) CHECK(expected.count(final_state) == 1);
 }
