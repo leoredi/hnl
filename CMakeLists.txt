@@ -30,7 +30,7 @@ if(NOT PYTHIA8_XMLDOC)
 endif()
 message(STATUS "Pythia: ${PYTHIA8_LIBRARY}, data: ${PYTHIA8_XMLDOC}")
 
-# boost: only header-only parts (range, optional, algorithm)
+# boost: only header-only parts (range, math quadrature)
 find_package(Boost REQUIRED CONFIG)
 
 # lib

@@ -23,7 +23,6 @@ protected:
     virtual bool initBSM() override;
     virtual bool allowCalc() override;
     virtual void initConstants() override;
-    virtual void calcPreFac(bool called_from_init = false) override;
     virtual void calcWidth(bool called_from_init = false) override;
 private:
     bool can_two_body();

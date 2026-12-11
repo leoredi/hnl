@@ -19,7 +19,6 @@ protected:
     virtual double function(double integrand) const = 0;
     virtual bool integrate(double& result, double from, double to, double tolerance) const;
     bool integrateGauss(double& result, int iArg, double xLo, double xHi, std::vector<double> args, double tol = 1e-6) const;
-    bool brent(double& solution, double target, int iArg, double xLo, double xHi, std::vector<double> argsIn, double tol = 1e-6, int maxIter = 10000) const;
 };
 
 struct MesonThreeBodyWidth : public ThreeBodyWidth {

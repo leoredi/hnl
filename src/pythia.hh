@@ -54,26 +54,6 @@ inline void set_pythia_branching_ratios(Pythia8::Pythia& pythia) {
     set_pythia_production(pythia);
 }
 
-inline void set_pythia_read_hepmc(Pythia8::Pythia& pythia) {
-    set_pythia_passive(pythia);
-    set_pythia_next_quiet(pythia);
-}
-
-inline void set_pythia_read_lhe(Pythia8::Pythia& pythia, std::string const& path) {
-    set_pythia_quiet(pythia);
-    pythia.readString("Next:numberShowLHA = 0");
-    pythia.readString("ResonanceWidths:minWidth = 1E-30");
-    pythia.readString("SLHA:readFrom = 0");
-    pythia.readString("LesHouches:setLifetime = 2");
-    pythia.readString("Beams:frameType = 4"); // LHEF
-    pythia.readString("Beams:LHEF = " + path);
-}
-
-inline void set_pythia_sigma(Pythia8::Pythia& pythia) {
-    set_pythia_production(pythia);
-    set_pythia_quiet(pythia);
-}
-
 inline void set_pythia_stable(Pythia8::Pythia& pythia, int id, double mass) {
     pythia.particleData.m0(id, mass);
     pythia.particleData.mMin(id, mass / 2);
@@ -100,15 +80,6 @@ inline auto for_each(Pythia8::ParticleDataEntry const& particle, std::function<v
 
 inline auto for_each(Pythia8::ParticleDataEntry& particle, std::function<void(Pythia8::DecayChannel&)> const& function) {
     for (auto channel_number : irange(particle.sizeChannels())) function(particle.channel(channel_number));
-}
-
-inline auto for_each(Pythia8::DecayChannel const& channel, std::function<void(int product)> const& function) {
-    for (auto pos : irange(channel.multiplicity())) function(channel.product(pos));
-}
-
-inline auto for_each_until(Pythia8::DecayChannel const& channel, std::function<bool(int product)> const& function) {
-    for (auto pos : irange(channel.multiplicity())) if(function(channel.product(pos))) return true;
-    return false;
 }
 
 inline bool has_neutrino(Pythia8::DecayChannel const& channel) {

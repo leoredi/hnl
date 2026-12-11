@@ -12,8 +12,6 @@ namespace hnl {
 
 namespace {
 
-const bool debug = false;
-
 double kallen(double a, double b, double c) {
     return sqr(a) + sqr(b) + sqr(c) - 2. * a * b - 2. * a * c - 2. * b * c;
 }
@@ -87,7 +85,6 @@ bool MesonDecays::decay(std::vector<int>& ids, std::vector<double>& masses, std:
             masses.push_back(product_masses[pos]);
             momenta.push_back(product_momenta[pos]);
         }
-        if (debug) print("decayed", id, "to", products);
         return true;
     }
     int id_N = 0, id_l = 0, id_to = 0;
@@ -118,7 +115,6 @@ bool MesonDecays::decay(std::vector<int>& ids, std::vector<double>& masses, std:
         masses.push_back(product == id_N ? m_N : product == id_l ? m_l : m_to);
         momenta.push_back(momentum);
     }
-    if (debug) print("decayed", id, "to", products);
     return true;
 }
 

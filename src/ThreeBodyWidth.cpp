@@ -10,7 +10,6 @@ namespace hnl {
 
 namespace {
 
-const bool debug = false;
 
 }
 
@@ -89,7 +88,7 @@ bool ThreeBodyWidth::integrateGauss(double& result, int iArg, double xLo, double
         } else {
             if (1.0 + c * std::abs(zDel) == 1.0) {
                 // Cannot subdivide further at double precision. Fail.
-                std::cout << "\n FunctionEncapsulator::integrateGauss(): cannot " << "reach desired tolerance at double precision." << std::endl;
+                warn("integrateGauss: cannot reach the tolerance", tol, "at double precision");
                 result = 0.0 ;
                 return false;
             }
@@ -100,95 +99,11 @@ bool ThreeBodyWidth::integrateGauss(double& result, int iArg, double xLo, double
     return true;
 }
 
-// Solve f(args) = targetValue for argument iArg, on interval from xLo to xHi, using Brent's method, with tolerance tol and a maximum number of iterations maxIter.
-// Return false if precision target could not be reached.
-
-bool ThreeBodyWidth::brent(double& solution, double targetValue, int iArg, double xLo, double xHi, std::vector<double> argsIn, double tol, int maxIter) const {
-
-    // Initialize.
-    solution = 0.0;
-
-    // Sanity and range checks.
-    if (iArg >= int(argsIn.size())) return false;
-    if (xLo > xHi) return false;
-
-    std::vector<double> args(argsIn);
-    // Evaluate function - targetValue at lower boundary.
-    args[iArg] = xLo;
-    double f1 = function(args) - targetValue;
-    if (std::abs(f1) < tol) {
-        solution = xLo;
-        return true;
-    }
-    // Evaluate function - targetValue at upper boundary.
-    args[iArg] = xHi;
-    double f2 = function(args) - targetValue;
-    if (std::abs(f2) < tol) {
-        solution = xHi;
-        return true;
-    }
-
-    // Check if root is bracketed.
-    if (f1 * f2 > 0.0) return false;
-
-    // Start searching for root.
-    double x1 = xLo;
-    double x2 = xHi;
-    double x3 = 0.5 * (xLo + xHi);
-
-    int iter = 0;
-    while (++iter < maxIter) {
-        // Now check at x = x3.
-        args[iArg] = x3;
-        double f3 = function(args) - targetValue;
-        // Check if tolerance on f has been reached.
-        if (std::abs(f3) < tol) {
-            solution = x3;
-            return true;
-        }
-        // Is root bracketed in lower or upper half?
-        if (f1 * f3 < 0.0) xHi = x3;
-        else xLo = x3;
-        // Check if tolerance on x has been reached.
-        if ((xHi - xLo) < tol * (std::abs(xHi) < 1.0 ? xHi : 1.0)) {
-            solution = 0.5 * (xLo + xHi);
-            return true;
-        }
-
-        // Work out next step to take in x.
-        double den = (f2 - f1) * (f3 - f1) * (f2 - f3);
-        double num = x3 * (f1 - f2) * (f2 - f3 + f1) + f2 * x1 * (f2 - f3)
-                     + f1 * x2 * (f3 - f1);
-        double dx = xHi - xLo;
-        if (den != 0.0) dx = f3 * num / den;
-
-        // First attempt, using gradient
-        double x = x3 + dx;
-
-        // If this was too far, just step to the middle
-        if ((xHi - x) * (x - xLo) < 0.0) {
-            dx = 0.5 * (xHi - xLo);
-            x = xLo + dx;
-        }
-        if (x < x3) {
-            x2 = x3;
-            f2 = f3;
-        } else {
-            x1 = x3;
-            f1 = f3;
-        }
-        x3 = x;
-    }
-    return false; // Maximum number of iterations exceeded.
-}
-
 void MesonThreeBodyWidth::set_pointers(Pythia8::ParticleData* particle_data_) {
-    if (debug) print("set pointers");
     particle_data = particle_data_;
 }
 
 double MesonThreeBodyWidth::get_width(int from_id_, int neutrino_id, int to_id_, int lepton_id_) {
-    if (debug) print("get_width", from_id_, "to", to_id_, "with", lepton_id_, "and", neutrino_id);
 
     id_from = std::abs(from_id_);
     id_to = std::abs(to_id_);
@@ -305,7 +220,6 @@ double MesonThreeBodyWidth::function(double xi) const {
 }
 
 void NeutrinoThreeBodyWidth::set_pointers(Pythia8::ParticleData* particle_data_, Pythia8::Settings* settings_) {
-    if (debug) print("set pointers");
     particle_data = particle_data_;
     settings = settings_;
 }
@@ -324,7 +238,6 @@ double NeutrinoThreeBodyWidth::get_mass(int id) const {
 }
 
 double NeutrinoThreeBodyWidth::get_width(int id_from, int id_lepton, int id_up, int id_down) {
-    if (debug) print("get_width", id_from, "to", id_up, "with", id_down, "and", id_lepton);
 
     if (!is_heavy_neutral_lepton(id_from)) warn("id neutrino", id_from);
     if (!is_lepton(id_lepton)) warn("id lepton", id_lepton);

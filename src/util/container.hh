@@ -1,40 +1,14 @@
 #pragma once
 
+#include <array>
 #include <map>
-// #include <vector>
-#include <sstream>
-//
-#include <boost/optional/optional_io.hpp>
-#include <boost/algorithm/cxx11/copy_if.hpp>
-#include <boost/range/algorithm/find_if.hpp>
-#include <boost/range/adaptor/indexed.hpp>
-// #include <boost/range/algorithm/transform.hpp>
-#include <boost/algorithm/cxx11/any_of.hpp>
-#include <boost/range/algorithm_ext/erase.hpp>
-// #include <boost/range/size.hpp>
+#include <ostream>
+#include <utility>
+#include <vector>
 
+#include <boost/range/adaptor/indexed.hpp>
 
 namespace hnl {
-
-template<typename Element>
-auto make_vector(Element&& element) -> std::vector<Element> {
-    return {element};
-}
-
-template<typename Value>
-auto to_string(std::vector<Value> const& vector) {
-    std::stringstream result;
-    std::copy(vector.begin(), vector.end(), std::ostream_iterator<Value>(result, " "));
-    return result.str();
-}
-
-// template <template<class...> class Container, typename Element, typename Function, typename Result = std::decay_t<std::invoke_result_t<Function&, Element const&>>>
-// std::vector<Result> transform(Container<Element> const& container, Function && function) {
-//     std::vector<Result> result;
-//     result.reserve(container.size());
-//     boost::range::transform(container, std::back_inserter(result), function);
-//     return result;
-// }
 
 template<typename Element>
 auto& operator+=(std::vector<Element>& one, std::vector<Element> const& two) {
@@ -44,52 +18,14 @@ auto& operator+=(std::vector<Element>& one, std::vector<Element> const& two) {
 
 template<typename Element>
 auto operator+(std::vector<Element> one, std::vector<Element> const& two) {
-//     auto copy = one;
     return one += two;
-//     copy.insert(copy.end(), two.begin(), two.end());
-//     return copy;
 }
 
-template<typename Element>
-auto& operator+=(std::vector<Element>& one, Element const& two) {
-    one.emplace_back(two);
-    return one;
-}
-
-template<typename Element>
-auto size(std::vector<Element> const& vector) {
-    return vector.size();
-}
-
-template<typename Element>
-auto operator!(std::vector<Element> const& container) {
-    return container.empty();
-}
-
-template<class Range, class Predicate>
-auto has_at_least(Range const& range, int max, Predicate predicate) {
-    auto counter = 0;
-    return boost::algorithm::any_of(range, [&](auto const & element) {
-        return predicate(element) && ++counter >= max;
-    });
-}
-
-
-template<template<class...> class Container, typename Element, typename Function>
-auto copy_if(Container<Element> const& container, Function function) {
-    std::vector<Element> result(size(container));
-    auto iterator = boost::algorithm::copy_if(container, std::begin(result), function);
-    result.erase(iterator, result.end());
-    return result;
-}
-
-template<typename Element, typename Predicate>
-auto find_erase(std::vector<Element>& container, Predicate predicate) -> boost::optional<Element> {
-    auto found = boost::range::find_if(container, predicate);
-    if (found == container.end()) return boost::none;
-    auto element = *found;
-    container.erase(found);
-    return element;
+// adds the values of equal keys
+template<typename First, typename Second>
+std::map<First, Second>& operator+=(std::map<First, Second>& left, std::map<First, Second> const& right) {
+    for (auto const& pair : right) left[pair.first] += pair.second;
+    return left;
 }
 
 template<typename Key_, typename Value_>
@@ -115,18 +51,4 @@ auto & operator<<(std::ostream& stream, Container<Element> const& container) {
     return stream;
 }
 
-template<typename Container, typename Predicate>
-auto& keep_if(Container& container, Predicate&&  predicate) {
-    return boost::range::remove_erase_if(container, [predicate](auto const & element) {
-        return !predicate(element);
-    });
 }
-
-template<typename First, typename Second>
-std::map<First, Second>& operator+=(std::map<First, Second>& left, std::map<First, Second> const& right) {
-    for (auto const& pair : right) left[pair.first] += pair.second;
-    return left;
-}
-
-}
-

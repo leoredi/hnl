@@ -3,7 +3,7 @@
 ## Dependencies
 
 * Pythia 8.3 (tested with 8.318)
-* Boost headers (Range, Optional, Algorithm), e.g. `libboost-dev`
+* Boost headers (Range, Math), e.g. `libboost-dev`
 * CMake >= 3.15
 * HepMC3, optional, only for `write-hepmc`, e.g. `libhepmc3-dev`
 * Catch2 v3, only for the tests; downloaded at configure time if not installed (e.g. `catch2`)
