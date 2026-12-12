@@ -289,6 +289,7 @@ bool NeutrinoDecays::vector_mass(int id, double m_N, double m_l, std::vector<Vec
         for (pair = 0; pair + 1 < pairs.size() && pick >= rho[pair]; ++pair) pick -= rho[pair];
         return true;
     }
+    m2 = 0.;
     return false;
 }
 
