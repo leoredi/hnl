@@ -30,6 +30,9 @@ struct MesonDecays : public Pythia8::DecayHandler {
     // polarisation four-vector (in the frame of the event) of the HNL in line `line`, from its production as it is in the
     // event: mother and the other daughters of the mother. Zero if the production is not one of ours (particle gun, ...).
     Pythia8::Vec4 polarisation(Pythia8::Event const& event, int line);
+    // lepton number with which the HNL in line `line` is created: +1 like a neutrino (B0 -> D- mu+ N), -1 like an
+    // antineutrino (anti-B0 -> D+ mu- N); 0 if its mother is not one of ours
+    int production_lepton_number(Pythia8::Event const& event, int line);
     // event line of a meson that has to decay into HNLs (0: none)
     int forced = 0;
     // all tau leptons decay into HNLs (needs TauResonance and 15 among the handled particles)

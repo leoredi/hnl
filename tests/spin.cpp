@@ -175,10 +175,11 @@ TEST_CASE("every production of the HNL gives it a polarisation, left-handed if i
 
 TEST_CASE("the muon of N -> mu pi follows the spin of the HNL from B0 -> D- mu+ N", "[spin]") {
     // P_L = -0.738 (helicity of the HNL at 1 GeV with the BCL form factors of B -> D): independent calculation with explicit
-    // Dirac traces; +0.738 for the CP conjugate anti-B0 -> D+ mu- N. Dirac: N -> mu- pi+ only; Majorana: the lepton-number
-    // violating decay has the opposite angle. (A Dirac HNL has no antiparticle in NeutrinoResonance, so no anti-B0 for it.)
+    // Dirac traces; +0.738 for the CP conjugate anti-B0 -> D+ mu- N. Dirac: N -> mu- pi+ only, and Nbar -> mu+ pi- from
+    // anti-B0 (MesonDecays conjugates the decay, NeutrinoResonance has no Nbar); Majorana: the lepton-number violating
+    // decay has the opposite angle.
     double m_N = 1.;
-    for (auto [parent, majorana] : std::vector<std::pair<int, bool>>{{B_0, false}, {B_0, true}, {-B_0, true}}) {
+    for (auto [parent, majorana] : std::vector<std::pair<int, bool>>{{B_0, false}, {-B_0, false}, {B_0, true}, {-B_0, true}}) {
         INFO("parent " << parent << ", majorana " << majorana);
         Chain chain(parent, {hnl_id, -muon, -D_plus}, m_N, majorana, {{muon, pi_plus}, {-muon, -pi_plus}}, true, 5);
         double alpha = analysing_power(m_N, chain.pythia.particleData.m0(muon), chain.pythia.particleData.m0(pi_plus));

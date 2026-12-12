@@ -35,6 +35,17 @@ Pythia8::Vec4 epsilon(Pythia8::Vec4 const& b, Pythia8::Vec4 const& c, Pythia8::V
     return Pythia8::Vec4(-x, -y, -z, e);
 }
 
+// a Majorana HNL also has the charge conjugated channels (lepton number -1); a Dirac one only N -> l- X+ and N -> nu X
+bool has_antineutrino_channels(Pythia8::ParticleDataEntry const& entry) {
+    bool result = false;
+    for_each(entry, [&](Pythia8::DecayChannel const& channel) {
+        int L = 0;
+        for (int i = 0; i < channel.multiplicity(); ++i) L += lepton_number(channel.product(i));
+        if (L < 0) result = true;
+    });
+    return result;
+}
+
 }
 
 MesonDecays::MesonDecays(Pythia8::Pythia& pythia, std::vector<int> const& mesons_) :
@@ -70,6 +81,9 @@ bool MesonDecays::chainDecay(std::vector<int>& ids, std::vector<int>& mothers, s
         switch_off([&](Pythia8::DecayChannel const& other) { return neutrino_decays.handles(neutrino_channel(other)); });
         return false;
     }
+    // A Dirac HNL without antiparticle in the particle data that is created like an antineutrino has the channels of N.
+    // It decays here as Nbar, with the products conjugated; the channels left to Pythia keep those of N.
+    if (!entry->hasAnti() && production_lepton_number(event, line) == -1 && !has_antineutrino_channels(*entry)) id = -id;
     auto s = polarisation(event, line);
     s.bstback(momenta[0], masses[0]); // the rest frame of the HNL in which the products are generated
     Products products;
@@ -86,6 +100,16 @@ bool MesonDecays::chainDecay(std::vector<int>& ids, std::vector<int>& mothers, s
         momenta.push_back(momentum);
     }
     return true;
+}
+
+int MesonDecays::production_lepton_number(Pythia8::Event const& event, int line) {
+    auto const& hnl = event[line];
+    if (hnl.mother1() <= 0 || hnl.mother2() > 0) return 0;
+    auto const& parent = event[hnl.mother1()];
+    if (std::find(mesons.begin(), mesons.end(), parent.idAbs()) == mesons.end()) return 0;
+    int L = lepton_number(parent.id());
+    for (auto daughter : parent.daughterList()) if (daughter != line) L -= lepton_number(event[daughter].id());
+    return std::abs(L) == 1 ? L : 0;
 }
 
 // The production as the event has it: the mother of the HNL and its other daughters, in the rest frame of the mother.
