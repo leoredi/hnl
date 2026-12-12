@@ -1,4 +1,6 @@
+#include <algorithm>
 #include <cmath>
+#include <set>
 
 #include "Pythia8/Basics.h"
 
@@ -68,11 +70,117 @@ Pythia8::Vec4 transverse_current(Pythia8::Vec4 const& p_1, Pythia8::Vec4 const& 
     return p_1 - p_2 - (p_1.m2Calc() - p_2.m2Calc()) / q.m2Calc() * q;
 }
 
+double epsilon(Pythia8::Vec4 const& a, Pythia8::Vec4 const& b, Pythia8::Vec4 const& c, Pythia8::Vec4 const& d) {
+    double m[4][4] = {{a.e(), a.px(), a.py(), a.pz()}, {b.e(), b.px(), b.py(), b.pz()}, {c.e(), c.px(), c.py(), c.pz()}, {d.e(), d.px(), d.py(), d.pz()}};
+    double det = 0.;
+    for (int i = 0; i < 4; ++i) for (int j = 0; j < 4; ++j) if (j != i) for (int k = 0; k < 4; ++k) if (k != i && k != j) {
+        int l = 6 - i - j - k;
+        int sign = ((i < j) + (i < k) + (i < l) + (j < k) + (j < l) + (k < l)) % 2 == 0 ? 1 : -1; // parity of the permutation
+        det += sign * m[0][i] * m[1][j] * m[2][k] * m[3][l];
+    }
+    return det;
+}
+
+Pythia8::Vec4 epsilon(Pythia8::Vec4 const& b, Pythia8::Vec4 const& c, Pythia8::Vec4 const& d) {
+    double e = epsilon(Pythia8::Vec4(0., 0., 0., 1.), b, c, d);
+    double x = epsilon(Pythia8::Vec4(1., 0., 0., 0.), b, c, d);
+    double y = epsilon(Pythia8::Vec4(0., 1., 0., 0.), b, c, d);
+    double z = epsilon(Pythia8::Vec4(0., 0., 1., 0.), b, c, d);
+    return Pythia8::Vec4(-x, -y, -z, e);
+}
+
+bool is_spin_one(Pythia8::ParticleData& particle_data, int id) {
+    return std::abs(id) != 22 && particle_data.spinType(id) == 3;
+}
+
+VectorDecay vector_decay(Pythia8::ParticleData& particle_data, std::vector<int> const& products) {
+    auto scalar = [&](int id) { return particle_data.spinType(id) == 1; };
+    if (products.size() == 3 && scalar(products[0]) && scalar(products[1]) && scalar(products[2])) return VectorDecay::three_pseudoscalars;
+    if (products.size() != 2) return VectorDecay::unknown;
+    int a = products[0], b = products[1];
+    if (scalar(a) && scalar(b)) return VectorDecay::two_pseudoscalars;
+    if ((a == 22 && scalar(b)) || (b == 22 && scalar(a))) return VectorDecay::pseudoscalar_photon;
+    if (a == -b && is_lepton(std::abs(a)) && !is_light_neutrino(std::abs(a))) return VectorDecay::leptons;
+    if ((is_spin_one(particle_data, a) && scalar(b)) || (is_spin_one(particle_data, b) && scalar(a))) return VectorDecay::vector_pseudoscalar;
+    return VectorDecay::unknown;
+}
+
+namespace {
+
+// the three unit polarisation vectors of a particle of momentum p and mass m
+std::vector<Pythia8::Vec4> polarisations(Pythia8::Vec4 const& p, double m) {
+    std::vector<Pythia8::Vec4> result;
+    for (auto e : {Pythia8::Vec4(1., 0., 0., 0.), Pythia8::Vec4(0., 1., 0., 0.), Pythia8::Vec4(0., 0., 1., 0.)}) {
+        e.bst(p, m);
+        result.push_back(e);
+    }
+    return result;
+}
+
+// two unit vectors orthogonal to the unit three-vector n and to each other
+std::pair<Pythia8::Vec4, Pythia8::Vec4> transverse_plane(Pythia8::Vec4 const& n) {
+    auto axis = std::abs(n.px()) < 0.6 ? Pythia8::Vec4(1., 0., 0., 0.) : Pythia8::Vec4(0., 1., 0., 0.);
+    auto e_1 = Pythia8::cross3(n, axis);
+    e_1 /= e_1.pAbs();
+    return {e_1, Pythia8::cross3(n, e_1)};
+}
+
+}
+
+std::vector<Pythia8::Vec4> currents(Pythia8::ParticleData& particle_data, Products const& products, int node) {
+    auto const& p = products.momenta[node];
+    double m = products.masses[node];
+    std::vector<int> children, ids;
+    for (std::size_t pos = 0; pos < products.ids.size(); ++pos) if (pos < products.mothers.size() && products.mothers[pos] == node + 1) {
+        children.push_back(pos);
+        ids.push_back(products.ids[pos]);
+    }
+    if (children.empty()) return polarisations(p, m);
+    auto at_rest = [&](int child) {
+        auto k = products.momenta[child];
+        k.bstback(p, m);
+        return k;
+    };
+    auto boosted = [&](Pythia8::Vec4 v) {
+        v.bst(p, m);
+        return v;
+    };
+    switch (vector_decay(particle_data, ids)) {
+        case VectorDecay::two_pseudoscalars : return {transverse_current(products.momenta[children[0]], products.momenta[children[1]])};
+        case VectorDecay::pseudoscalar_photon : { // [eps(V) p_V k eps(gamma)]: m_V |k| times the polarisations transverse to the photon
+            int photon = ids[0] == 22 ? children[0] : children[1];
+            auto k = at_rest(photon);
+            auto [e_1, e_2] = transverse_plane(k / k.pAbs());
+            return {boosted(m * k.pAbs() * e_1), boosted(m * k.pAbs() * e_2)};
+        }
+        case VectorDecay::leptons : { // [ubar gamma^mu v] summed over the spins: E^2 (delta - n n) + m_l^2 n n in the V frame
+            auto k = at_rest(children[0]);
+            auto n = k / k.pAbs();
+            n.e(0.);
+            auto [e_1, e_2] = transverse_plane(n);
+            return {boosted(k.e() * e_1), boosted(k.e() * e_2), boosted(products.masses[children[0]] * n)};
+        }
+        case VectorDecay::three_pseudoscalars : // eps(e, p_1, p_2, p_3)
+            return {epsilon(products.momenta[children[0]], products.momenta[children[1]], products.momenta[children[2]])};
+        case VectorDecay::vector_pseudoscalar : {
+            int vector = is_spin_one(particle_data, ids[0]) ? children[0] : children[1];
+            std::vector<Pythia8::Vec4> result;
+            bool axial = (std::abs(products.ids[node]) / 10000) % 10 == 2; // a_1: S wave, e(a_1) e(V)
+            for (auto const& J : currents(particle_data, products, vector)) {
+                if (axial) result.push_back(J - (J * p) / (m * m) * p);
+                else result.push_back(epsilon(p, products.momenta[vector], J)); // V -> V' P: eps(e, p_V, p_V', e')
+            }
+            return result;
+        }
+        default : return polarisations(p, m);
+    }
+}
+
 NeutrinoChannel neutrino_channel(Pythia8::DecayChannel const& channel) {
     int size = channel.multiplicity(), leptons = 0, neutrinos = 0;
     for (int pos = 0; pos < size; ++pos) {
         int id = std::abs(channel.product(pos));
-        if (is_quark(id)) return NeutrinoChannel::quarks;
+        if (is_quark(id)) return channel.meMode() == 94 ? NeutrinoChannel::charged_quarks : NeutrinoChannel::neutral_quarks;
         if (is_lepton(id)) ++leptons;
         if (is_light_neutrino(id)) ++neutrinos;
     }
@@ -89,14 +197,14 @@ NeutrinoChannel neutrino_channel(Pythia8::DecayChannel const& channel) {
     return NeutrinoChannel::unknown;
 }
 
-NeutrinoDecays::NeutrinoDecays(Pythia8::ParticleData* particle_data_, Pythia8::Rndm* rndm_, Pythia8::CoupSM* coup_sm_) : particle_data(particle_data_), rndm(rndm_), coup_sm(coup_sm_) {}
+NeutrinoDecays::NeutrinoDecays(Pythia8::ParticleData* particle_data_, Pythia8::Rndm* rndm_, Pythia8::CoupSM* coup_sm_, Pythia8::HadronWidths* hadron_widths_) : particle_data(particle_data_), rndm(rndm_), coup_sm(coup_sm_), hadron_widths(hadron_widths_) {}
 
 bool NeutrinoDecays::handles(NeutrinoChannel channel) const {
     switch (channel) {
         case NeutrinoChannel::lepton_pseudoscalar : case NeutrinoChannel::neutrino_pseudoscalar : case NeutrinoChannel::lepton_vector :
         case NeutrinoChannel::neutrino_vector : case NeutrinoChannel::leptons : case NeutrinoChannel::neutrino_leptons :
-        case NeutrinoChannel::neutrinos : return true;
-        default : return false; // quarks are fragmented by Pythia
+        case NeutrinoChannel::neutrinos : case NeutrinoChannel::charged_quarks : case NeutrinoChannel::neutral_quarks : return true;
+        default : return false;
     }
 }
 
@@ -129,20 +237,24 @@ bool NeutrinoDecays::decay(int id, Pythia8::DecayChannel const& channel, double 
 
 double NeutrinoDecays::matrix_element(NeutrinoChannel channel, Products const& products, Pythia8::Vec4 const& k_N, Pythia8::Vec4 const& s) const {
     int L = 0; // +1: the HNL decays like a neutrino (N -> l- X+, nu X), -1 like an antineutrino
-    for (auto id : products.ids) L += lepton_number(id);
+    for (std::size_t pos = 0; pos < products.ids.size(); ++pos) if (pos >= products.mothers.size() || products.mothers[pos] == 0) L += lepton_number(products.ids[pos]);
     auto k = k_N - double(L) * k_N.mCalc() * s;
     auto const& momenta = products.momenta;
     switch (channel) {
         case NeutrinoChannel::lepton_pseudoscalar : case NeutrinoChannel::neutrino_pseudoscalar : // [ubar_l p_P (1 - gamma_5) u_N]
             return lepton_tensor(momenta[1], momenta[0], k);
         case NeutrinoChannel::lepton_vector : case NeutrinoChannel::neutrino_vector :
-            if (pseudoscalars(products)) // [ubar_l h (1 - gamma_5) u_N] F(s)
+            if (pseudoscalars(products) && (is_rho(std::abs(products.ids[1])) || is_K_star(std::abs(products.ids[1])))) // [ubar_l h (1 - gamma_5) u_N] F(s)
                 return std::norm(vector_form_factor(*particle_data, products.ids[1], momenta[1].m2Calc(), products.masses[2], products.masses[3]))
                     * lepton_tensor(transverse_current(momenta[2], momenta[3]), momenta[0], k);
-            return vector_lepton_tensor(momenta[1], momenta[0], k); // [ubar_l eps (1 - gamma_5) u_N], V undecayed or isotropic
-        case NeutrinoChannel::leptons : // l'+ nu_l' l-: [ubar_l gamma^mu P_L u_N][ubar_nu gamma_mu P_L v_l'], as muon decay
+            { // [ubar_l J (1 - gamma_5) u_N] with the currents of the V and its products, if any
+                double result = 0.;
+                for (auto const& J : currents(*particle_data, products, 1)) result += lepton_tensor(J, momenta[0], k);
+                return result;
+            }
+        case NeutrinoChannel::leptons : case NeutrinoChannel::charged_quarks : // l'+ nu_l' l- or Dbar U l-: [ubar_l gamma^mu P_L u_N][ubar_nu gamma_mu P_L v_l'], as muon decay
             return (k * momenta[0]) * (momenta[1] * momenta[2]);
-        case NeutrinoChannel::neutrino_leptons : case NeutrinoChannel::neutrinos : { // nu f fbar: [ubar_nu gamma^mu P_L u_N][ubar_f gamma_mu (C_L P_L + C_R P_R) v_f]
+        case NeutrinoChannel::neutrino_leptons : case NeutrinoChannel::neutrinos : case NeutrinoChannel::neutral_quarks : { // nu f fbar: [ubar_nu gamma^mu P_L u_N][ubar_f gamma_mu (C_L P_L + C_R P_R) v_f]
             auto [left, right] = chiral_couplings(channel, products.ids);
             return sqr(left) * (k * momenta[2]) * (momenta[0] * momenta[1]) + sqr(right) * (k * momenta[1]) * (momenta[0] * momenta[2])
                 + left * right * sqr(products.masses[1]) * (k * momenta[0]);
@@ -156,7 +268,8 @@ bool NeutrinoDecays::generate(NeutrinoChannel channel, double m_N, Products& pro
     switch (channel) {
         case NeutrinoChannel::lepton_pseudoscalar : case NeutrinoChannel::neutrino_pseudoscalar : return two_body(m_N, products);
         case NeutrinoChannel::lepton_vector : case NeutrinoChannel::neutrino_vector : return vector_meson(m_N, products);
-        case NeutrinoChannel::leptons : case NeutrinoChannel::neutrino_leptons : case NeutrinoChannel::neutrinos : return three_body(channel, m_N, products);
+        case NeutrinoChannel::leptons : case NeutrinoChannel::neutrino_leptons : case NeutrinoChannel::neutrinos :
+        case NeutrinoChannel::charged_quarks : case NeutrinoChannel::neutral_quarks : return three_body(channel, m_N, products);
         default : return false;
     }
 }
@@ -181,9 +294,9 @@ bool NeutrinoDecays::two_body(double m_N, Products& products) {
     return false;
 }
 
-// The V decays here into the products of its decay table, picked as Pythia does (for K* Pythia's HadronWidths makes the
-// branching ratios depend on the mass, here they are those of the table). V -> 3 or 4 bodies (rho0 -> 3 pi, pi0 pi0 gamma,
-// 4 pi: 1.6e-4) leaves the V to Pythia, which picks its decay again.
+// The rho and K* pick their channel here as Pythia does (for K* Pythia's HadronWidths makes the branching ratios depend on
+// the mass, here they are those of the table) and decay here into two pseudoscalars. Otherwise the V stays undecayed, and
+// decay_vector() decays it later, into the channels other than two pseudoscalars for the rho and K*.
 bool NeutrinoDecays::vector_meson(double m_N, Products& products) {
     int id = products.ids[1];
     auto entry = particle_data->particleDataEntryPtr(id);
@@ -195,7 +308,10 @@ bool NeutrinoDecays::vector_meson(double m_N, Products& products) {
         products.ids.push_back(id < 0 && particle_data->hasAnti(product) ? -product : product);
         products.mothers.push_back(2);
     }
-    return pseudoscalars(products) ? vector_current(m_N, products) : two_body(m_N, products);
+    if (pseudoscalars(products)) return vector_current(m_N, products);
+    products.ids.resize(2);
+    products.mothers.resize(2);
+    return two_body(m_N, products);
 }
 
 bool NeutrinoDecays::pseudoscalars(Products const& products) const {
@@ -284,6 +400,11 @@ bool NeutrinoDecays::three_body(NeutrinoChannel channel, double m_N, Products& p
 std::pair<double, double> NeutrinoDecays::chiral_couplings(NeutrinoChannel channel, std::vector<int> const& ids) const {
     if (channel == NeutrinoChannel::neutrinos) return {std::abs(ids[0]) == std::abs(ids[1]) ? 1. : .5, 0.};
     double sin2 = coup_sm->sin2thetaW();
+    if (channel == NeutrinoChannel::neutral_quarks) { // T_3 - Q sin^2, - Q sin^2
+        bool up = is_up_type(std::abs(ids[1]));
+        double charge = up ? 2. / 3. : - 1. / 3.;
+        return {(up ? .5 : -.5) - charge * sin2, - charge * sin2};
+    }
     return {- .5 + sin2 + (neutrino_of(std::abs(ids[1])) == std::abs(ids[0]) ? 1. : 0.), sin2};
 }
 
@@ -292,9 +413,145 @@ std::pair<double, double> NeutrinoDecays::chiral_couplings(NeutrinoChannel chann
 double NeutrinoDecays::maximum(NeutrinoChannel channel, double m_N, Products const& products) const {
     auto const& m = products.masses;
     auto bound = [&](int a, int b, int c) { return sqr(sqr(m_N) + sqr(m[a]) - sqr(m[b]) - sqr(m[c])) / 16.; };
-    if (channel == NeutrinoChannel::leptons) return bound(0, 1, 2);
+    if (channel == NeutrinoChannel::leptons || channel == NeutrinoChannel::charged_quarks) return bound(0, 1, 2);
     auto [left, right] = chiral_couplings(channel, products.ids);
     return sqr(left) * bound(2, 0, 1) + sqr(right) * bound(1, 0, 2) + std::max(0., left * right) * sqr(m[1] * m_N) / 2.;
+}
+
+double NeutrinoDecays::chain_weight(Products const& chain, Pythia8::Vec4 const& k_N, Pythia8::Vec4 const& s) const {
+    return matrix_element(NeutrinoChannel::lepton_vector, chain, k_N, s);
+}
+
+VectorStatus NeutrinoDecays::decay_vector(Products& chain, int node, double m_N, Pythia8::Vec4 const& s, std::vector<int>& pythia_channels) {
+    int id = chain.ids[node];
+    double m = chain.masses[node];
+    auto const p = chain.momenta[node];
+    auto entry = particle_data->particleDataEntryPtr(id);
+    pythia_channels.clear();
+    if (!entry->preparePick(id, m)) return VectorStatus::pythia;
+    auto products_of = [&](Pythia8::DecayChannel const& channel) {
+        std::vector<int> result;
+        for (int pos = 0; pos < channel.multiplicity(); ++pos) {
+            int product = channel.product(pos);
+            result.push_back(id < 0 && particle_data->hasAnti(product) ? -product : product);
+        }
+        return result;
+    };
+    auto known = [&](Pythia8::DecayChannel const& channel) { return vector_decay(*particle_data, products_of(channel)) != VectorDecay::unknown; };
+    bool not_pseudoscalars = chain.mothers[node] == 0 && (is_rho(std::abs(id)) || is_K_star(std::abs(id))); // decay() took those
+    // as ParticleDecays: broad hadrons other than rho and f_2 with the mass-dependent widths of HadronWidths
+    bool mass_dependent = !not_pseudoscalars && hadron_widths && entry->varWidth() && hadron_widths->hasData(std::abs(id)) && std::abs(id) != 113 && std::abs(id) != 213 && std::abs(id) != 225;
+    std::vector<int> allowed;
+    double sum = 0.;
+    for (int pos = 0; pos < entry->sizeChannels(); ++pos) {
+        auto const& channel = entry->channel(pos);
+        if (channel.currentBR() <= 0. || (not_pseudoscalars && vector_decay(*particle_data, products_of(channel)) == VectorDecay::two_pseudoscalars)) continue;
+        allowed.push_back(pos);
+        sum += channel.currentBR();
+    }
+    if (!mass_dependent && sum <= 0.) return VectorStatus::pythia;
+    // a channel and the masses of its products, picked as Pythia would; false if they do not fit. With `fixed` the
+    // channel is kept and only the masses are picked again (with HadronWidths: picked until it is the same channel).
+    auto pick = [&](std::vector<int>& ids, std::vector<double>& masses, bool fixed) {
+        if (mass_dependent) {
+            for (int tries = 0; tries < 1000; ++tries) {
+                int a, b;
+                double m_a, m_b;
+                if (!hadron_widths->pickDecay(id, m, a, b, m_a, m_b)) return false;
+                if (fixed && std::multiset<int>{a, b} != std::multiset<int>(ids.begin(), ids.end())) continue;
+                ids = {a, b};
+                masses = {m_a, m_b};
+                return true;
+            }
+            return false;
+        }
+        if (fixed) {
+            masses.clear();
+            double sum_masses = 0.;
+            for (auto product : ids) {
+                masses.push_back(particle_data->mSel(product));
+                sum_masses += masses.back();
+            }
+            return sum_masses < m;
+        }
+        ids.clear();
+        masses.clear();
+        double left = sum * rndm->flat();
+        int picked = allowed.back();
+        for (int pos : allowed) {
+            left -= entry->channel(pos).currentBR();
+            if (left <= 0.) {
+                picked = pos;
+                break;
+            }
+        }
+        ids = products_of(entry->channel(picked));
+        double sum_masses = 0.;
+        for (auto product : ids) {
+            masses.push_back(particle_data->mSel(product));
+            sum_masses += masses.back();
+        }
+        return sum_masses < m;
+    };
+    std::vector<int> ids;
+    std::vector<double> masses;
+    bool fits = false;
+    for (int tries = 0; tries < 100 && !fits; ++tries) { // as ParticleDecays: ten tries of the masses, then another channel
+        fits = pick(ids, masses, false);
+        for (int retry = 1; retry < 10 && !fits && !mass_dependent; ++retry) fits = pick(ids, masses, true);
+    }
+    if (!fits) return VectorStatus::pythia;
+    if (vector_decay(*particle_data, ids) == VectorDecay::unknown) { // Pythia picks again among the allowed channels without known correlation
+        for (int pos : allowed) if (!known(entry->channel(pos))) pythia_channels.push_back(pos);
+        return VectorStatus::pythia;
+    }
+    // Known: the channel is kept, its masses picked again for every try (on average a two-body decay is accepted with
+    // probability 1/3, independent of the masses)
+    auto kind = vector_decay(*particle_data, ids);
+    Pythia8::Vec4 k_N(0., 0., 0., m_N);
+    double undecayed = chain_weight(chain, k_N, s); // sum over the polarisations of the V
+    std::size_t size = chain.ids.size();
+    for (int tries = 0; tries < 10000; ++tries) {
+        if (tries > 0 && !pick(ids, masses, true)) continue;
+        std::vector<Pythia8::Vec4> momenta;
+        double bound = 0.; // of sum_j |J_j|^2 for these masses
+        if (ids.size() == 2) {
+            auto [k_1, k_2] = rndm->phaseSpace2(m, masses[0], masses[1]);
+            momenta = {k_1, k_2};
+        } else { // flat phase space as Pythia: m_23 with the weight p_1 p_23, isotropic two-body decays
+            double low = masses[1] + masses[2], high = m - masses[0];
+            double weight_max = momentum(m, masses[0], low) * momentum(high, masses[1], masses[2]);
+            double m_23;
+            do m_23 = low + (high - low) * rndm->flat();
+            while (momentum(m, masses[0], m_23) * momentum(m_23, masses[1], masses[2]) < weight_max * rndm->flat());
+            auto [k_2, k_3] = rndm->phaseSpace2(m_23, masses[1], masses[2]);
+            auto [k_1, k_23] = rndm->phaseSpace2(m, masses[0], m_23);
+            k_2.bst(k_23, m_23);
+            k_3.bst(k_23, m_23);
+            momenta = {k_1, k_2, k_3};
+            double p_max = 0.; // |J|^2 = m^2 |p_1 x p_2|^2
+            for (int i = 0; i < 3; ++i) p_max = std::max(p_max, momentum(m, masses[i], masses[(i + 1) % 3] + masses[(i + 2) % 3]));
+            bound = sqr(m * sqr(p_max));
+        }
+        for (std::size_t pos = 0; pos < ids.size(); ++pos) {
+            momenta[pos].bst(p, m);
+            chain.ids.push_back(ids[pos]);
+            chain.mothers.push_back(node + 1);
+            chain.masses.push_back(masses[pos]);
+            chain.momenta.push_back(momenta[pos]);
+        }
+        double J2 = 0.;
+        for (auto const& J : currents(*particle_data, chain, node)) J2 -= J.m2Calc();
+        if (kind != VectorDecay::three_pseudoscalars) bound = J2;
+        double weight = chain_weight(chain, k_N, s);
+        if (weight > undecayed * bound * (1. + 1e-9)) warn("NeutrinoDecays: weight", weight, "above maximum", undecayed * bound, "for", id);
+        if (undecayed <= 0. || weight >= undecayed * bound * rndm->flat()) return VectorStatus::decayed;
+        chain.ids.resize(size);
+        chain.mothers.resize(size);
+        chain.masses.resize(size);
+        chain.momenta.resize(size);
+    }
+    return VectorStatus::pythia; // Pythia decays it, without the correlation
 }
 
 }

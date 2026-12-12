@@ -2,8 +2,10 @@
 // the HNL from two-body decays against the helicity amplitudes, the muon of N -> mu pi in B0 -> D- mu+ N against the
 // polarisation of the production (Dirac, Majorana per charge), the positron of N -> mu e nu and the neutrino of N -> nu pi0,
 // the rho and K* of N -> l V and nu V0 with the vector current, the polarisation of every production, the three-lepton
-// decays (W + Z + interference) against their widths and an independent calculation, and the HNL decays that keep their
-// branching ratios when the channels without spin go back to Pythia.
+// decays (W + Z + interference) against their widths and an independent calculation, the HNL decays that keep their
+// branching ratios, the quark channels (lepton angle against its analysing power, fragmentation, chiral couplings of the
+// Z), the decays of the other spin-one mesons from HNLs against the polarisation sum of the chain, and the helicity pol()
+// of an HNL from a particle gun.
 
 #include <algorithm>
 #include <array>
@@ -141,10 +143,10 @@ struct Mean {
     double sum = 0., sum2 = 0.;
 };
 
-// Width of a three-lepton channel from NeutrinoDecays::matrix_element() of the unpolarised HNL (|M|^2 / (64 G_F^2 |U|^2)):
-// Gamma = 1 / (2 m_N) int |M|^2 dPhi_3 with dPhi_3 = ds_12 ds_01 / (128 pi^3 m_N^2), s_ij = (k_i + k_j)^2. Simpson in s_01
-// (|M|^2 is quadratic in it) and in theta with m_12 = low + (high - low) (1 - cos theta) / 2 (no square-root end points).
-double width(hnl::NeutrinoDecays const& decays, hnl::NeutrinoChannel channel, std::vector<int> const& ids, std::vector<double> const& m, double m_N, double G_F2_U2) {
+// Integral over the Dalitz plot of a function of the products of N at rest (momenta set, in the order of ids):
+// int g dPhi_3 with dPhi_3 = ds_12 ds_01 / (128 pi^3 m_N^2), s_ij = (k_i + k_j)^2. Simpson in s_01 and in theta with
+// m_12 = low + (high - low) (1 - cos theta) / 2 (no square-root end points).
+double dalitz(std::vector<int> const& ids, std::vector<double> const& m, double m_N, std::function<double(hnl::Products const&)> const& g) {
     hnl::Products products;
     products.ids = ids;
     products.masses = m;
@@ -156,7 +158,7 @@ double width(hnl::NeutrinoDecays const& decays, hnl::NeutrinoChannel channel, st
         double cos = p_0 * p_2 > 0. ? std::clamp((E_0 * E_2 - (s_02 - m[0] * m[0] - m[2] * m[2]) / 2.) / (p_0 * p_2), -1., 1.) : 1.;
         Pythia8::Vec4 k_0(0., 0., p_0, E_0), k_2(p_2 * std::sqrt(1. - cos * cos), 0., p_2 * cos, E_2);
         products.momenta = {k_0, k_N - k_0 - k_2, k_2};
-        return decays.matrix_element(channel, products, k_N, Pythia8::Vec4());
+        return g(products);
     };
     double low = m[1] + m[2], high = m_N - m[0];
     int const steps = 400;
@@ -170,7 +172,32 @@ double width(hnl::NeutrinoDecays const& decays, hnl::NeutrinoChannel channel, st
         double jacobian = 2. * m_12 * (high - low) * std::sin(theta) / 2. * M_PI / steps;
         integral += (step % 2 == 1 ? 4. : 2.) / 3. * jacobian * inner;
     }
-    return 64. * G_F2_U2 / (256. * std::pow(M_PI, 3) * std::pow(m_N, 3)) * integral;
+    return integral / (128. * std::pow(M_PI, 3) * m_N * m_N);
+}
+
+// Width of a three-lepton channel from NeutrinoDecays::matrix_element() of the unpolarised HNL (|M|^2 / (64 G_F^2 |U|^2)):
+// Gamma = 1 / (2 m_N) int |M|^2 dPhi_3
+double width(hnl::NeutrinoDecays const& decays, hnl::NeutrinoChannel channel, std::vector<int> const& ids, std::vector<double> const& m, double m_N, double G_F2_U2) {
+    Pythia8::Vec4 k_N(0., 0., 0., m_N);
+    return 64. * G_F2_U2 / (2. * m_N) * dalitz(ids, m, m_N, [&](hnl::Products const& products) { return decays.matrix_element(channel, products, k_N, Pythia8::Vec4()); });
+}
+
+// Analysing power of the product `index` of a three-body decay: an HNL with polarisation P sends it along its spin as
+// <cos> = alpha P / 3, alpha = int (M(s = k_index / |k_index|) - M(0)) / int M(0), for the products as given (L = +1)
+double analysing_power(hnl::NeutrinoDecays const& decays, hnl::NeutrinoChannel channel, std::vector<int> const& ids, std::vector<double> const& m, double m_N, int index) {
+    Pythia8::Vec4 k_N(0., 0., 0., m_N);
+    auto unpolarised = [&](hnl::Products const& products) { return decays.matrix_element(channel, products, k_N, Pythia8::Vec4()); };
+    auto along = [&](hnl::Products const& products) {
+        auto k = products.momenta[index];
+        Pythia8::Vec4 s(k.px() / k.pAbs(), k.py() / k.pAbs(), k.pz() / k.pAbs(), 0.);
+        return decays.matrix_element(channel, products, k_N, s) - unpolarised(products);
+    };
+    return dalitz(ids, m, m_N, along) / dalitz(ids, m, m_N, unpolarised);
+}
+
+// symmetric form of lepton_tensor(): T(a, b) with T(h, h) = lepton_tensor(h, k_l, k)
+double lepton_form(Pythia8::Vec4 const& a, Pythia8::Vec4 const& b, Pythia8::Vec4 const& k_l, Pythia8::Vec4 const& k) {
+    return (k_l * a) * (k * b) + (k_l * b) * (k * a) - (a * b) * (k_l * k);
 }
 
 }
@@ -338,11 +365,12 @@ TEST_CASE("the rho and K* of N -> l V and nu V0 decay into two mesons with the v
             auto const& V = event[hnl.daughter2()];
             REQUIRE(V.idAbs() == V_id);
             REQUIRE(V.status() < 0);
-            REQUIRE(V.daughter2() == V.daughter1() + 1);
+            auto daughters = V.daughterList(); // two pseudoscalars here, the rare others (rho0 -> pi+ pi- gamma) in Pythia
+            REQUIRE(daughters.size() >= 2);
             Pythia8::Vec4 sum;
             std::multiset<int> products_V;
-            bool pseudoscalars = true;
-            for (int daughter : {V.daughter1(), V.daughter2()}) {
+            bool pseudoscalars = daughters.size() == 2;
+            for (int daughter : daughters) {
                 auto const& particle = event[daughter];
                 CHECK(particle.mother1() == hnl.daughter2());
                 CHECK((particle.vProd() - hnl.vDec()).pAbs() <= 1e-9 * (1. + hnl.vDec().pAbs()));
@@ -497,8 +525,8 @@ TEST_CASE("N -> nu mu mu and N -> 3 nu have the energies and angles of the W and
 }
 
 TEST_CASE("HNL decays keep their branching ratios when the channels without spin go back to Pythia", "[spin]") {
-    // B- -> mu- N at 2 GeV (Majorana) and B+ -> mu+ N (Dirac): l P, nu P0, l V, nu V0, l l' nu, nu l l and 3 nu decay here,
-    // and the quark channels in Pythia
+    // B- -> mu- N at 2 GeV (Majorana) and B+ -> mu+ N (Dirac). The quark channels have the lepton and the hadrons of the
+    // fragmentation as products: counted together per lepton ({lepton, 0}).
     for (auto [parent, majorana] : std::vector<std::pair<int, bool>>{{-B_plus, true}, {B_plus, false}}) {
         INFO("parent " << parent << ", majorana " << majorana);
         Chain chain(parent, {hnl_id, -muon}, 2., majorana, {}, true, 3);
@@ -507,10 +535,16 @@ TEST_CASE("HNL decays keep their branching ratios when the channels without spin
         std::map<std::multiset<int>, double> expected;
         int handled = 0;
         hnl::NeutrinoDecays probe(&data, &chain.pythia.rndm, &chain.pythia.coupSM);
+        auto quark_key = [](std::multiset<int> const& final_state) { // the lepton of a quark channel, and 0
+            for (int id : final_state) if (hnl::is_lepton(std::abs(id))) return std::multiset<int>{id, 0};
+            return std::multiset<int>{0};
+        };
         hnl::for_each(entry, [&](Pythia8::DecayChannel const& channel) {
             if (channel.bRatio() <= 0.) return;
-            expected[products(channel)] += channel.bRatio();
-            if (probe.handles(hnl::neutrino_channel(channel))) ++handled;
+            auto kind = hnl::neutrino_channel(channel);
+            bool quarks = kind == hnl::NeutrinoChannel::charged_quarks || kind == hnl::NeutrinoChannel::neutral_quarks;
+            expected[quarks ? quark_key(products(channel)) : products(channel)] += channel.bRatio();
+            if (probe.handles(kind)) ++handled;
         });
         REQUIRE(handled > 0);
         std::map<std::multiset<int>, int> found;
@@ -532,7 +566,9 @@ TEST_CASE("HNL decays keep their branching ratios when the channels without spin
             CHECK_THAT(charge, WithinAbs(0., 1e-9));
             CHECK((sum - hnl.p()).pAbs() <= 1e-9 * hnl.e());
             CHECK_THAT(sum.e(), WithinAbs(hnl.e(), 1e-9 * hnl.e()));
-            ++found[final_state];
+            int hadrons = 0;
+            for (int id : final_state) if (!hnl::is_lepton(std::abs(id))) ++hadrons;
+            ++found[final_state.size() >= 3 && hadrons >= 2 ? quark_key(final_state) : final_state];
         }
         for (auto const& [final_state, ratio] : expected) {
             INFO("HNL -> " << *final_state.begin() << " ... (" << final_state.size() << " products), BR " << ratio);
@@ -542,6 +578,249 @@ TEST_CASE("HNL decays keep their branching ratios when the channels without spin
         for (auto const& [final_state, count] : found) {
             INFO("HNL -> " << *final_state.begin() << ", " << *final_state.rbegin() << " (" << final_state.size() << " products), " << count << " times");
             CHECK(expected.count(final_state) == 1);
+        }
+    }
+}
+
+TEST_CASE("the quarks of N -> l U Dbar and nu q qbar follow the spin of the HNL and fragment into hadrons", "[spin]") {
+    // B+ -> mu+ N at 2.5 GeV (Majorana). The charged lepton of N -> mu- u dbar and the neutrino of N -> nu u ubar go along
+    // the spin with the analysing power of their matrix element (Dalitz integral, Pythia's constituent quark masses); the
+    // charge conjugates (L = -1) the opposite way. The products of the HNL are the lepton and the hadrons of the
+    // fragmentation of the quarks.
+    double m_N = 2.5;
+    Chain chain(B_plus, {hnl_id, -muon}, m_N, true, {{-1, 2, muon}, {1, -2, -muon}, {nu_mu, 2, -2}, {-nu_mu, -2, 2}}, true, 13);
+    auto& data = chain.pythia.particleData;
+    hnl::NeutrinoDecays decays(&data, &chain.pythia.rndm, &chain.pythia.coupSM);
+    // the positron of N -> mu- e+ nu_e has alpha = 1 up to m_e^2 / E_e^2 (as in the test above): checks the integral
+    CHECK_THAT(analysing_power(decays, hnl::NeutrinoChannel::leptons, {-electron, nu_e, muon}, {data.m0(electron), 0., data.m0(muon)}, m_N, 0), WithinAbs(1., 1e-3));
+    double alpha_charged = analysing_power(decays, hnl::NeutrinoChannel::charged_quarks, {-1, 2, muon}, {data.m0(1), data.m0(2), data.m0(muon)}, m_N, 2);
+    double alpha_neutral = analysing_power(decays, hnl::NeutrinoChannel::neutral_quarks, {nu_mu, 2, -2}, {0., data.m0(2), data.m0(2)}, m_N, 0);
+    INFO("alpha of mu in mu- u dbar " << alpha_charged << ", of nu in nu u ubar " << alpha_neutral);
+    std::map<std::pair<bool, int>, Mean> closure; // (charged, L)
+    for (int event = 0; event < 40000; ++event) {
+        int line = chain.next(5.);
+        REQUIRE(line > 0);
+        auto const& event_record = chain.pythia.event;
+        auto const& hnl = event_record[line];
+        auto daughters = hnl.daughterList();
+        REQUIRE(daughters.size() >= 3);
+        int lepton = -1, hadrons = 0;
+        Pythia8::Vec4 sum;
+        double charge = 0.;
+        for (int daughter : daughters) {
+            auto const& particle = event_record[daughter];
+            CHECK(particle.statusAbs() == 93);
+            CHECK(particle.colType() == 0);
+            sum += particle.p();
+            charge += particle.charge();
+            if (hnl::is_lepton(particle.idAbs())) {
+                CHECK(lepton < 0);
+                lepton = daughter;
+            } else ++hadrons;
+        }
+        REQUIRE(lepton >= 0);
+        CHECK(hadrons >= 2);
+        CHECK((sum - hnl.p()).pAbs() <= 1e-6 * hnl.e());
+        CHECK_THAT(sum.e(), WithinAbs(hnl.e(), 1e-6 * hnl.e()));
+        CHECK_THAT(charge, WithinAbs(0., 1e-9));
+        bool charged = event_record[lepton].isCharged();
+        int L = event_record[lepton].id() > 0 ? 1 : -1;
+        double h = helicity(event_record, line, chain.decays->polarisation(event_record, line));
+        auto [k, z] = in_hnl_frame(event_record, line, event_record[lepton].p());
+        closure[{charged, L}].add(cosine(k, z) - L * (charged ? alpha_charged : alpha_neutral) * h / 3.);
+    }
+    CHECK(closure.size() == 4);
+    for (auto const& [key, mean] : closure) {
+        INFO((key.first ? "mu- u dbar" : "nu u ubar") << ", L = " << key.second << ": <cos - L alpha h / 3> " << mean.mean() << " +- " << mean.error());
+        CHECK(mean.n > 1000);
+        CHECK_THAT(mean.mean(), WithinAbs(0., 5. * mean.error()));
+    }
+}
+
+TEST_CASE("N -> nu q qbar has the chiral couplings of the Z", "[spin]") {
+    // the matrix element integrated with the running quark masses of the widths: nu u ubar : nu d dbar as in the decay table
+    for (double m_N : {2.5, 4.}) {
+        Chain chain(B_plus, {hnl_id, -muon}, m_N, true, {}, false);
+        auto& data = chain.pythia.particleData;
+        auto& settings = chain.pythia.settings;
+        hnl::NeutrinoDecays decays(&data, &chain.pythia.rndm, &chain.pythia.coupSM);
+        std::map<int, double> ratio;
+        hnl::for_each(*data.particleDataEntryPtr(hnl_id), [&](Pythia8::DecayChannel const& channel) {
+            if (products(channel) == std::multiset<int>{nu_mu, 2, -2}) ratio[2] = channel.bRatio();
+            if (products(channel) == std::multiset<int>{nu_mu, 1, -1}) ratio[1] = channel.bRatio();
+        });
+        REQUIRE(ratio[1] > 0.);
+        double m_u = settings.parm("ParticleData:muRun"), m_d = settings.parm("ParticleData:mdRun");
+        double up = width(decays, hnl::NeutrinoChannel::neutral_quarks, {nu_mu, 2, -2}, {0., m_u, m_u}, m_N, 1.);
+        double down = width(decays, hnl::NeutrinoChannel::neutral_quarks, {nu_mu, 1, -1}, {0., m_d, m_d}, m_N, 1.);
+        INFO("m_N = " << m_N);
+        CHECK_THAT(up / down, WithinAbs(ratio[2] / ratio[1], 1e-6 * ratio[2] / ratio[1]));
+    }
+}
+
+TEST_CASE("spin-one mesons from HNL decays decay with the correlation to the lepton and the spin of the HNL", "[spin]") {
+    // B+ -> mu+ N (Majorana). The V of N -> l V or nu V0 decays when Pythia reaches it, here if its decay is known. Per
+    // event, the angle of the lepton to the spin closes with the analysing power of the V summed over its decays. With
+    // A_ij = T(e_i, e_j) (lepton_form, e_i the unit vectors of the V frame) the chain has |M|^2 = sum_j T(J_j, J_j), so the
+    // direction n of the decay in the V frame goes as n A n (two or three pseudoscalars: the pseudoscalar, the normal of the
+    // plane) or as tr A - n A n (photon), and (n u)^2 with u the lepton direction there has the mean
+    // (2 u A u + tr A) / (5 tr A) or (2 tr A - u A u) / (5 tr A); a lepton pair of mass m_l each and energy E: E^2 (tr A -
+    // n A n) + m_l^2 n A n. The V decays keep the branching ratios of the table (not those of the a_1, picked with
+    // Pythia's mass-dependent widths).
+    struct Case {
+        double m_N;
+        std::vector<std::multiset<int>> decays;
+        int V;
+        bool ratios;
+    };
+    std::vector<Case> cases{{3., {{muon, D_star_plus}, {-muon, -D_star_plus}}, D_star_plus, true},
+        {3., {{muon, D_s_star}, {-muon, -D_s_star}}, D_s_star, true},
+        {2., {{nu_mu, omega}, {-nu_mu, omega}, {nu_tau, omega}, {-nu_tau, omega}}, omega, true},
+        {2., {{nu_mu, phi}, {-nu_mu, phi}, {nu_tau, phi}, {-nu_tau, phi}}, phi, true},
+        {4., {{nu_mu, J_psi}, {-nu_mu, J_psi}, {nu_tau, J_psi}, {-nu_tau, J_psi}}, J_psi, false},
+        {2., {{muon, a_1_plus}, {-muon, -a_1_plus}}, a_1_plus, false}};
+    for (auto const& [m_N, decays, V_id, ratios] : cases) {
+        INFO("V " << V_id << " at m_N = " << m_N);
+        Chain chain(B_plus, {hnl_id, -muon}, m_N, true, decays, true, 17);
+        auto& data = chain.pythia.particleData;
+        for (int id : std::vector<int>{V_id, rho_plus, rho_0}) data.mayDecay(id, true);
+        auto& event = chain.pythia.event;
+        std::map<int, Mean> lepton_closure;
+        std::map<std::string, Mean> decay_closure;
+        std::map<std::multiset<int>, int> found;
+        int const events = 20000;
+        for (int iev = 0; iev < events; ++iev) {
+            int line = chain.next(5.);
+            REQUIRE(line > 0);
+            auto const& hnl = event[line];
+            REQUIRE(hnl.daughter2() == hnl.daughter1() + 1);
+            auto const& lepton = event[hnl.daughter1()];
+            int V_line = hnl.daughter2();
+            auto const& V = event[V_line];
+            REQUIRE(V.idAbs() == V_id);
+            REQUIRE(V.status() < 0);
+            auto children = V.daughterList();
+            std::multiset<int> products_V;
+            Pythia8::Vec4 sum;
+            for (int child : children) {
+                products_V.insert(event[child].idAbs());
+                sum += event[child].p();
+            }
+            CHECK((sum - V.p()).pAbs() <= 1e-6 * V.e());
+            ++found[products_V];
+            int L = lepton.id() > 0 ? 1 : -1;
+            auto s = chain.decays->polarisation(event, line);
+            double h = helicity(event, line, s);
+            auto [k_l, z] = in_hnl_frame(event, line, lepton.p());
+            lepton_closure[L].add(cosine(k_l, z) - L * vector_analysing_power(m_N, lepton.m(), V.m()) * h / 3.);
+            std::vector<int> ids;
+            for (int child : children) ids.push_back(event[child].id());
+            auto kind = hnl::vector_decay(data, ids);
+            // decayed here (93), unless Pythia has decayed a channel without known correlation (omega -> pi0 e+ e-, J/psi ->
+            // q qbar -> hadrons)
+            if (event[children[0]].statusAbs() != 93) {
+                INFO("Pythia: V -> " << ids[0] << " " << ids[1] << (ids.size() > 2 ? " " + std::to_string(ids[2]) : std::string()));
+                CHECK((kind == hnl::VectorDecay::unknown || V_id == J_psi));
+                continue;
+            }
+            if (kind == hnl::VectorDecay::unknown || kind == hnl::VectorDecay::vector_pseudoscalar) continue;
+            // everything in the HNL rest frame
+            auto rest = [&](Pythia8::Vec4 v) {
+                v.bstback(hnl.p(), hnl.m());
+                return v;
+            };
+            Pythia8::Vec4 k_N(0., 0., 0., hnl.m()), q = rest(V.p());
+            auto s_rest = rest(s);
+            auto k = k_N - double(L) * hnl.m() * s_rest;
+            auto k_lepton = rest(lepton.p());
+            std::array<Pythia8::Vec4, 3> e{Pythia8::Vec4(1., 0., 0., 0.), Pythia8::Vec4(0., 1., 0., 0.), Pythia8::Vec4(0., 0., 1., 0.)};
+            for (auto& v : e) v.bst(q, V.m());
+            double A[3][3], trace = 0.;
+            for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) A[i][j] = lepton_form(e[i], e[j], k_lepton, k);
+            for (int i = 0; i < 3; ++i) trace += A[i][i];
+            auto in_V = [&](Pythia8::Vec4 v) {
+                v.bstback(q, V.m());
+                return v;
+            };
+            auto u = in_V(k_lepton);
+            u /= u.pAbs();
+            Pythia8::Vec4 n;
+            std::string name;
+            int pick = 0;
+            if (kind == hnl::VectorDecay::three_pseudoscalars) {
+                n = Pythia8::cross3(in_V(rest(event[children[0]].p())), in_V(rest(event[children[1]].p())));
+                name = "three pseudoscalars";
+            } else {
+                if (kind == hnl::VectorDecay::pseudoscalar_photon && event[children[0]].id() != 22) pick = 1;
+                if (kind == hnl::VectorDecay::leptons && event[children[0]].id() < 0) pick = 1;
+                n = in_V(rest(event[children[pick]].p()));
+                name = kind == hnl::VectorDecay::two_pseudoscalars ? "two pseudoscalars" : kind == hnl::VectorDecay::pseudoscalar_photon ? "photon" : "leptons";
+            }
+            n /= n.pAbs();
+            double nu = n.px() * u.px() + n.py() * u.py() + n.pz() * u.pz();
+            double uAu = 0.;
+            double uv[3] = {u.px(), u.py(), u.pz()};
+            for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) uAu += uv[i] * A[i][j] * uv[j];
+            double expected;
+            if (kind == hnl::VectorDecay::two_pseudoscalars || kind == hnl::VectorDecay::three_pseudoscalars) expected = (2. * uAu + trace) / (5. * trace);
+            else if (kind == hnl::VectorDecay::pseudoscalar_photon) expected = (2. * trace - uAu) / (5. * trace);
+            else {
+                double E2 = std::pow(V.m() / 2., 2), m2 = std::pow(event[children[0]].m(), 2);
+                expected = (E2 * (4. * trace - 2. * uAu) + m2 * (2. * uAu + trace)) / 15. / ((2. * E2 + m2) * trace / 3.);
+            }
+            decay_closure[name].add(nu * nu - expected);
+        }
+        for (int L : {1, -1}) {
+            INFO("L = " << L << ": lepton " << lepton_closure[L].mean() << " +- " << lepton_closure[L].error());
+            CHECK(lepton_closure[L].n > events / 4);
+            CHECK_THAT(lepton_closure[L].mean(), WithinAbs(0., 5. * lepton_closure[L].error()));
+        }
+        CHECK(!decay_closure.empty());
+        for (auto const& [name, mean] : decay_closure) {
+            if (mean.n < 100) continue; // rare decays (omega -> e+ e-)
+            INFO(name << ": <(n u)^2 - expected> " << mean.mean() << " +- " << mean.error() << " (" << mean.n << " decays)");
+            CHECK_THAT(mean.mean(), WithinAbs(0., 5. * mean.error()));
+        }
+        if (!ratios) continue;
+        std::map<std::multiset<int>, double> expected;
+        hnl::for_each(*data.particleDataEntryPtr(V_id), [&](Pythia8::DecayChannel const& channel) {
+            std::multiset<int> products_V;
+            for (int pos = 0; pos < channel.multiplicity(); ++pos) products_V.insert(std::abs(channel.product(pos)));
+            expected[products_V] += channel.bRatio();
+        });
+        for (auto const& [products_V, ratio] : expected) {
+            INFO(V_id << " -> " << *products_V.begin() << " ... " << *products_V.rbegin() << ": " << found[products_V] << " of " << events << ", BR " << ratio);
+            CHECK_THAT(double(found[products_V]) / events, WithinAbs(ratio, 5. * std::sqrt(ratio * (1. - ratio) / events) + 1e-3));
+        }
+    }
+}
+
+TEST_CASE("an HNL from a particle gun decays with the helicity pol() it is given", "[spin]") {
+    // N -> mu- pi+ (L = +1) of an HNL with helicity h: <cos> of the muon to the HNL direction is alpha h / 3 in its rest frame
+    Chain chain(B_0, {hnl_id, -muon, -D_plus}, 1., true, {{muon, pi_plus}, {-muon, -pi_plus}}, true, 19);
+    auto& pythia = chain.pythia;
+    double alpha = analysing_power(1., pythia.particleData.m0(muon), pythia.particleData.m0(pi_plus));
+    for (double h : {1., -1., 0.5}) {
+        std::map<int, Mean> closure;
+        for (int event = 0; event < 20000; ++event) {
+            pythia.event.reset();
+            pythia.event.append(hnl_id, 1, 0, 0, 0., 0., 3., std::sqrt(10.), 1.);
+            pythia.event[1].pol(h);
+            REQUIRE(pythia.next());
+            auto s = chain.decays->polarisation(pythia.event, 1); // the gun has no mother: helicity in the frame of the event
+            s.bstback(pythia.event[1].p(), 1.);
+            CHECK_THAT(s.pz(), WithinAbs(h, 1e-9));
+            for (int line : pythia.event[1].daughterList()) if (pythia.event[line].idAbs() == muon) {
+                auto k = pythia.event[line].p();
+                k.bstback(pythia.event[1].p(), 1.);
+                int L = pythia.event[line].id() > 0 ? 1 : -1;
+                closure[L].add(k.pz() / k.pAbs() - L * alpha * h / 3.);
+            }
+        }
+        for (auto const& [L, mean] : closure) {
+            INFO("h = " << h << ", L = " << L << ": " << mean.mean() << " +- " << mean.error());
+            CHECK(mean.n > 5000);
+            CHECK_THAT(mean.mean(), WithinAbs(0., 5. * mean.error()));
         }
     }
 }

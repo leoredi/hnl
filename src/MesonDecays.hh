@@ -1,6 +1,7 @@
 #pragma once
 
 #include <map>
+#include <memory>
 #include <tuple>
 
 #include "Pythia8/ParticleDecays.h"
@@ -20,15 +21,17 @@ namespace hnl
 // and so do the HNL channels without a matrix element for a polarised HNL (Pythia then picks among those only).
 struct MesonDecays : public Pythia8::DecayHandler {
     MesonDecays(Pythia8::Pythia& pythia, std::vector<int> const& mesons_);
+    ~MesonDecays();
     bool decay(std::vector<int>& ids, std::vector<double>& masses, std::vector<Pythia8::Vec4>& momenta, int line, Pythia8::Event const&) override;
-    // the HNLs, which Pythia sends here first; their products as a chain (mothers)
+    // the HNLs, which Pythia sends here first, and the spin-one mesons from their decays; their products as a chain (mothers)
     bool chainDecay(std::vector<int>& ids, std::vector<int>& mothers, std::vector<double>& masses, std::vector<Pythia8::Vec4>& momenta, int line, Pythia8::Event const& event) override;
-    // the mesons, and the HNLs if hnl_spin
+    // the mesons, and the HNLs and spin-one mesons if hnl_spin
     std::vector<int> handledParticles() override;
     // the HNLs decay here with their spin; set before Pythia::init(). Otherwise Pythia decays them, isotropically.
     bool hnl_spin = true;
     // polarisation four-vector (in the frame of the event) of the HNL in line `line`, from its production as it is in the
-    // event: mother and the other daughters of the mother. Zero if the production is not one of ours (particle gun, ...).
+    // event: mother and the other daughters of the mother. If the production is not one of ours (particle gun, W, ...), the
+    // helicity pol() of the HNL if it is set (|pol| <= 1), otherwise zero.
     Pythia8::Vec4 polarisation(Pythia8::Event const& event, int line);
     // lepton number with which the HNL in line `line` is created: +1 like a neutrino (B0 -> D- mu+ N), -1 like an
     // antineutrino (anti-B0 -> D+ mu- N); 0 if its mother is not one of ours
@@ -45,10 +48,17 @@ struct MesonDecays : public Pythia8::DecayHandler {
     bool three_body(int id_from, int id_to, double m_from, double m_to, double m_l, double m_N, Pythia8::Vec4& p_to, Pythia8::Vec4& k_l, Pythia8::Vec4& k_N);
 private:
     void restore();
+    // fragments the quarks of an HNL decay: the hadrons replace them
+    bool hadronise(Products& products, double m_N);
+    // a spin-one meson from an HNL decayed here
+    bool vector_decay(std::vector<int>& ids, std::vector<int>& mothers, std::vector<double>& masses, std::vector<Pythia8::Vec4>& momenta, int line, Pythia8::Event const& event);
     // tau at rest -> N h, N l nubar_l or nu_tau l N (products as in the decay table), with the V-A matrix element
     bool tau_decay(std::vector<int> const& products, double m_tau, std::vector<double>& product_masses, std::vector<Pythia8::Vec4>& product_momenta);
     Pythia8::ParticleData* particle_data;
     Pythia8::Rndm* rndm;
+    Pythia8::Settings* settings;
+    std::unique_ptr<Pythia8::Pythia> hadroniser; // fragments the quarks of HNL decays
+    bool leave_to_pythia = false; // chainDecay() has switched off channels for Pythia's decay that follows
     std::vector<int> mesons;
     MesonThreeBodyWidth three_body_width;
     NeutrinoDecays neutrino_decays;
