@@ -5,8 +5,9 @@
 // integral of the current and the tau decays, the polarisation of every production, the three-lepton decays (W + Z +
 // interference) against their widths and an independent calculation, the HNL decays that keep their branching ratios,
 // the quark channels (lepton angle against its analysing power, fragmentation, chiral couplings of the Z), the decays of
-// the other spin-one mesons from HNLs against the polarisation sum of the chain, and the helicity pol() of an HNL from a
-// particle gun.
+// the other spin-one mesons from HNLs against the polarisation sum of the chain, the helicity pol() of an HNL from a
+// particle gun, and the tau of tau -> N X with the polarisation of its production (P -> tau nu, semileptonic b decays)
+// in its decay and in that of the HNL.
 
 #include <algorithm>
 #include <array>
@@ -47,9 +48,12 @@ std::multiset<int> products(Pythia8::DecayChannel const& channel) {
 }
 
 // Pythia with the HNL (mass m_N, |U_mu|^2 = |U_tau|^2 = 1e-6) and one parent whose only open channel is `production`
-// (products of the particle), and MesonDecays. The HNL decays into `decays` (all channels if empty), or not at all.
+// (products of the particle), and MesonDecays. The HNL decays into `decays` (all channels if empty), or not at all. With
+// `tau_decay` (products of tau-) the parent decays into a tau, which decays only into that HNL channel; then only the tau
+// has HNL channels and MesonDecays handles only the tau (as the plugin with HNL:flavour = tau). `spin`: hnl_spin.
 struct Chain {
-    Chain(int parent_, std::multiset<int> const& production, double m_N, bool majorana, std::vector<std::multiset<int>> const& decays_, bool hnl_decays = true, int seed = 1) :
+    Chain(int parent_, std::multiset<int> const& production, double m_N, bool majorana, std::vector<std::multiset<int>> const& decays_, bool hnl_decays = true, int seed = 1,
+          std::multiset<int> const& tau_decay = {}, bool spin = true) :
         parent(parent_), pythia(hnl::xml_dir(), false) {
         hnl::set_pythia_quiet(pythia);
         pythia.readString("Print:quiet = on");
@@ -61,10 +65,19 @@ struct Chain {
         for (int id : {pi_plus, pi_0, K_plus, D_plus, D_star_plus, Lambda_c, Lambda, muon, tau, rho_plus}) if (id != std::abs(parent)) pythia.particleData.mayDecay(id, false);
         auto coupling = hnl::mixing(hnl_id, 0., 1e-6, 1e-6);
         pythia.addResonancePtr(std::make_shared<hnl::NeutrinoResonance>(pythia, coupling, m_N, hnl_id, majorana));
-        hnl::add_hnl_channels(pythia, coupling, std::abs(parent));
-        decays = std::make_shared<hnl::MesonDecays>(pythia, std::vector<int>{std::abs(parent)});
+        std::vector<int> handled{std::abs(parent)};
+        if (!tau_decay.empty()) {
+            handled = {tau};
+            pythia.particleData.mayDecay(tau, true);
+        }
+        for (int id : handled) hnl::add_hnl_channels(pythia, coupling, id);
+        decays = std::make_shared<hnl::MesonDecays>(pythia, handled);
+        decays->hnl_spin = spin;
         pythia.setDecayPtr(decays);
         REQUIRE(pythia.init());
+        if (!tau_decay.empty()) hnl::for_each(*pythia.particleData.particleDataEntryPtr(tau), [&](Pythia8::DecayChannel& channel) {
+            channel.onMode(products(channel) == tau_decay ? 1 : 0);
+        });
         int open = 0;
         hnl::for_each(*pythia.particleData.particleDataEntryPtr(std::abs(parent)), [&](Pythia8::DecayChannel& channel) {
             channel.onMode(products(channel) == production ? 1 : 0);
@@ -124,6 +137,17 @@ double vector_analysing_power(double m_N, double m_l, double m_V) {
     return p * (1. - 2. * l_q / V2) / (E_l + 2. * l_q * E_V / V2);
 }
 
+// analysing power of the HNL direction in tau- -> N h at rest, dGamma / dcos = (1 + alpha P cos) / 2 (cos: HNL against the
+// spin; the opposite for tau+). From the trace, |M|^2 = A + B cos: pseudoscalar A = m (2 E_h K - m_h^2 E_N), B = -m p (m^2 -
+// m_N^2), K = (m^2 - m_N^2 - m_h^2) / 2; vector summed over its polarisations A = m E_N + 2 m E_h (m E_N - m_N^2) / m_h^2,
+// B = m p (1 - 2 (m E_N - m_N^2) / m_h^2)
+double tau_analysing_power(bool vector, double m, double m_N, double m_h) {
+    double p = std::sqrt(kallen(m * m, m_N * m_N, m_h * m_h)) / (2. * m), E_N = std::sqrt(p * p + m_N * m_N), E_h = std::sqrt(p * p + m_h * m_h);
+    if (vector) return m * p * (1. - 2. * (m * E_N - m_N * m_N) / (m_h * m_h)) / (m * E_N + 2. * m * E_h * (m * E_N - m_N * m_N) / (m_h * m_h));
+    double K = (m * m - m_N * m_N - m_h * m_h) / 2.;
+    return - m * p * (m * m - m_N * m_N) / (m * (2. * E_h * K - m_h * m_h * E_N));
+}
+
 // <cos^2> of the helicity angle of P_1 in N -> l (V -> P_1 P_2), summed over the spin of the HNL: in the V frame
 // |M|^2 ~ k_l k_N + 2 k^2 cos^2 with k the momentum of the lepton there, 2 k^2 = lambda(m_N^2, m_l^2, m_V^2) / (2 m_V^2)
 double helicity_cos2(double m_N, double m_l, double m_V) {
@@ -131,8 +155,12 @@ double helicity_cos2(double m_N, double m_l, double m_V) {
     return (a / 3. + b / 5.) / (a + b / 3.);
 }
 
+double scalar(Pythia8::Vec4 const& a, Pythia8::Vec4 const& b) {
+    return a.px() * b.px() + a.py() * b.py() + a.pz() * b.pz();
+}
+
 double cosine(Pythia8::Vec4 const& a, Pythia8::Vec4 const& b) {
-    return (a.px() * b.px() + a.py() * b.py() + a.pz() * b.pz()) / (a.pAbs() * b.pAbs());
+    return scalar(a, b) / (a.pAbs() * b.pAbs());
 }
 
 struct Mean {
@@ -560,6 +588,162 @@ TEST_CASE("an HNL without a known production decays isotropically", "[spin]") {
         }
     }
     CHECK(cos.n == 20000);
+    CHECK_THAT(cos.mean(), WithinAbs(0., 5. * cos.error()));
+}
+
+TEST_CASE("a tau from P -> tau nu has the helicity of the V-A current, and tau -> N pi and the HNL follow its spin", "[spin]") {
+    // Pythia decays the parent (SM), MesonDecays reads the tau polarisation from the event: spin 0 -> tau nu with a
+    // left-handed nu gives the helicity -1 to tau+, +1 to tau-. tau -> N pi in the tau frame goes as 1 + alpha P.n with alpha
+    // = h0, the helicity of the HNL from an unpolarised tau, so <t.n> = h0(tau-) / 3 along the tau direction t for both
+    // charges, and <E_N> in the parent frame follows. With the two helicity amplitudes a_+-, the HNL in its frame reached from
+    // the tau frame has the polarisation [(h0 + c) n + r P_perp] / (1 + h0 c), c = P.n, r = 2 a_+ a_- / (a_+^2 + a_-^2)
+    // (checked against explicit spinors); the muon of N -> mu pi follows it. At 1.5 GeV h0(tau-) = -0.989, r = 0.145.
+    double m_N = 1.5;
+    for (int parent : std::vector<int>{D_s, -D_s, B_plus}) {
+        INFO("parent " << parent);
+        Chain chain(parent, {-tau, nu_tau}, m_N, true, {{muon, pi_plus}, {-muon, -pi_plus}}, true, 13, {hnl_id, -pi_plus});
+        auto& data = chain.pythia.particleData;
+        auto& event = chain.pythia.event;
+        double M = data.m0(parent), m_tau = data.m0(tau), m_pi = data.m0(pi_plus);
+        double p = std::sqrt(kallen(m_tau * m_tau, m_N * m_N, m_pi * m_pi)) / (2. * m_tau), E = std::sqrt(p * p + m_N * m_N);
+        double a_plus = m_tau * std::sqrt(E - p) - m_N * std::sqrt(E + p), a_minus = m_tau * std::sqrt(E + p) - m_N * std::sqrt(E - p);
+        double h0 = (a_plus * a_plus - a_minus * a_minus) / (a_plus * a_plus + a_minus * a_minus), r = 2. * a_plus * a_minus / (a_plus * a_plus + a_minus * a_minus);
+        double p_tau = (M * M - m_tau * m_tau) / (2. * M), E_tau = std::sqrt(p_tau * p_tau + m_tau * m_tau);
+        double alpha = analysing_power(m_N, data.m0(muon), m_pi);
+        Mean t_n, E_N, closure;
+        for (int iev = 0; iev < 20000; ++iev) {
+            int line = chain.next();
+            REQUIRE(line > 0);
+            int tau_line = event[line].mother1();
+            REQUIRE(event[tau_line].idAbs() == tau);
+            int L_tau = hnl::lepton_number(event[tau_line].id());
+            auto s_tau = chain.decays->polarisation(event, tau_line);
+            CHECK_THAT(s_tau * event[tau_line].p(), WithinAbs(0., 1e-9 * event[tau_line].e()));
+            CHECK_THAT(helicity(event, tau_line, s_tau), WithinAbs(L_tau, 1e-9));
+            auto t = in_hnl_frame(event, tau_line, s_tau).second;
+            auto [s_N, n] = in_hnl_frame(event, line, chain.decays->polarisation(event, line));
+            auto P = double(L_tau) * t; // the tau spin in its frame
+            double c = scalar(P, n), h = L_tau * h0;
+            auto expected = ((h + c) * n + r * (P - c * n)) / (1. + h * c);
+            for (int i = 1; i < 4; ++i) CHECK_THAT(s_N[i], WithinAbs(expected[i], 1e-7));
+            t_n.add(cosine(t, n));
+            E_N.add(event[line].e());
+            for (int daughter : event[line].daughterList()) if (event[daughter].idAbs() == muon) {
+                auto k_mu = in_hnl_frame(event, line, event[daughter].p()).first;
+                int L = event[daughter].id() > 0 ? 1 : -1;
+                closure.add(cosine(k_mu, expected) - L * alpha / 3.);
+            }
+        }
+        double E_expected = (E_tau * E + p_tau * p * h0 / 3.) / m_tau;
+        INFO("<t.n> " << t_n.mean() << " +- " << t_n.error() << " expected " << h0 / 3.);
+        INFO("<E_N> " << E_N.mean() << " +- " << E_N.error() << " expected " << E_expected << " (unpolarised " << E_tau * E / m_tau << ")");
+        CHECK_THAT(t_n.mean(), WithinAbs(h0 / 3., 5. * t_n.error()));
+        CHECK_THAT(E_N.mean(), WithinAbs(E_expected, 5. * E_N.error()));
+        CHECK(closure.n == 20000);
+        CHECK_THAT(closure.mean(), WithinAbs(0., 5. * closure.error()));
+    }
+}
+
+TEST_CASE("a tau from semileptonic b-hadron decays has the polarisation of the form factors", "[spin]") {
+    // Pythia's kinematics (meMode 22: (p_B p_nu)(p_tau p_h) on phase space), the polarisation from matrix_element() with the
+    // tau in place of the charged lepton; the b hadron has no HNL channels here, the form factors come from the library. <h_tau> in the parent frame from explicit spinors with the form factors of the
+    // code on the same kinematics (code/compare/tau_spin/tau_expect.py of the validation): -0.4170 for anti-B0 -> D+ tau-
+    // nubar, -0.7858 for D*+, -0.7469 for Lambda_b -> Lambda_c tau- nubar; the CP conjugates the opposite. (On the SM
+    // distribution, in the tau nubar frame: +0.325 for D, -0.506 for D*.)
+    struct Case {
+        int parent;
+        std::multiset<int> production;
+        double h;
+    };
+    std::vector<Case> cases{{B_0, {nu_tau, -tau, -D_plus}, 0.4170}, {-B_0, {nu_tau, -tau, -D_plus}, -0.4170}, {B_0, {nu_tau, -tau, -D_star_plus}, 0.7858},
+        {-B_0, {nu_tau, -tau, -D_star_plus}, -0.7858}, {Lambda_b, {-nu_tau, tau, Lambda_c}, -0.7469}};
+    for (auto const& [parent, production, h_expected] : cases) {
+        INFO("parent " << parent << " -> " << *production.rbegin());
+        Chain chain(parent, production, 1., true, {}, false, 17, {hnl_id, -pi_plus});
+        auto& event = chain.pythia.event;
+        Mean h;
+        for (int iev = 0; iev < 10000; ++iev) {
+            int line = chain.next();
+            REQUIRE(line > 0);
+            int tau_line = event[line].mother1();
+            auto s = chain.decays->polarisation(event, tau_line);
+            CHECK_THAT(s * event[tau_line].p(), WithinAbs(0., 1e-9 * event[tau_line].e()));
+            CHECK(- s.m2Calc() <= 1. + 1e-9);
+            h.add(helicity(event, tau_line, s));
+        }
+        INFO("<h_tau> " << h.mean() << " +- " << h.error());
+        CHECK_THAT(h.mean(), WithinAbs(h_expected, 5. * h.error() + 5e-4));
+    }
+}
+
+TEST_CASE("tau -> N K, N rho, N K*, N mu nubar and nu_tau mu N follow the spin of the tau", "[spin]") {
+    // D_s+ -> tau+ nu (helicity -1), m_N = 0.5 GeV: the HNL direction n in the tau frame against the tau polarisation P,
+    // <n.P - L_tau alpha |P|^2 / 3> = 0 with alpha of tau- -> N X: closed forms for N h (at the mass of the K* or rho of the
+    // event), alpha(N mu nubar) = -0.41141 and alpha(nu_tau mu N) = +0.67618 from explicit spinors (tau_expect.py)
+    double m_N = 0.5;
+    std::vector<std::pair<std::multiset<int>, double>> channels{{{hnl_id, -K_plus}, 0.}, {{hnl_id, -rho_plus}, 0.}, {{hnl_id, -K_star_plus}, 0.},
+        {{hnl_id, muon, -nu_mu}, -0.41141}, {{nu_tau, muon, hnl_id}, 0.67618}};
+    for (auto const& [channel, alpha_three] : channels) {
+        INFO("tau- -> " << *channel.begin() << " " << *channel.rbegin());
+        Chain chain(D_s, {-tau, nu_tau}, m_N, true, {}, false, 19, channel);
+        auto& event = chain.pythia.event;
+        Mean closure;
+        for (int iev = 0; iev < 20000; ++iev) {
+            int line = chain.next();
+            REQUIRE(line > 0);
+            int tau_line = event[line].mother1();
+            auto const& tau_particle = event[tau_line];
+            double alpha = alpha_three;
+            if (tau_particle.daughterList().size() == 2) for (int daughter : tau_particle.daughterList()) if (daughter != line)
+                alpha = tau_analysing_power(hnl::is_vector_meson(event[daughter].idAbs()), tau_particle.m(), m_N, event[daughter].m());
+            auto P = in_hnl_frame(event, tau_line, chain.decays->polarisation(event, tau_line)).first;
+            auto n = in_hnl_frame(event, line, event[line].p()).second;
+            int L_tau = hnl::lepton_number(tau_particle.id());
+            closure.add(scalar(n, P) - L_tau * alpha * scalar(P, P) / 3.);
+        }
+        INFO("<n.P - L alpha P^2 / 3> " << closure.mean() << " +- " << closure.error());
+        CHECK_THAT(closure.mean(), WithinAbs(0., 5. * closure.error()));
+    }
+}
+
+TEST_CASE("without hnl_spin the tau decays into the HNL unpolarised, as before", "[spin]") {
+    // D_s+ -> tau+ nu, tau -> N pi at 1 GeV with hnl_spin = false: no polarisation, the HNL isotropic in the tau frame and
+    // <E_N> in the D_s frame gamma E* (1.1704 GeV; with the spin 1.1501 GeV)
+    double m_N = 1.;
+    Chain chain(D_s, {-tau, nu_tau}, m_N, true, {}, false, 23, {hnl_id, -pi_plus}, false);
+    auto& data = chain.pythia.particleData;
+    auto& event = chain.pythia.event;
+    double M = data.m0(D_s), m_tau = data.m0(tau), m_pi = data.m0(pi_plus);
+    double p = std::sqrt(kallen(m_tau * m_tau, m_N * m_N, m_pi * m_pi)) / (2. * m_tau), p_tau = (M * M - m_tau * m_tau) / (2. * M);
+    double E_expected = std::sqrt(p_tau * p_tau + m_tau * m_tau) * std::sqrt(p * p + m_N * m_N) / m_tau;
+    Mean t_n, E_N;
+    for (int iev = 0; iev < 20000; ++iev) {
+        int line = chain.next();
+        REQUIRE(line > 0);
+        int tau_line = event[line].mother1();
+        CHECK(chain.decays->polarisation(event, tau_line).pAbs2() == 0.);
+        auto t = in_hnl_frame(event, tau_line, event[tau_line].p()).second;
+        auto n = in_hnl_frame(event, line, event[line].p()).second;
+        t_n.add(scalar(t, n));
+        E_N.add(event[line].e());
+    }
+    INFO("<t.n> " << t_n.mean() << " +- " << t_n.error() << ", <E_N> " << E_N.mean() << " +- " << E_N.error() << " expected " << E_expected);
+    CHECK_THAT(t_n.mean(), WithinAbs(0., 5. * t_n.error()));
+    CHECK_THAT(E_N.mean(), WithinAbs(E_expected, 5. * E_N.error()));
+}
+
+TEST_CASE("a tau without a known production decays isotropically into the HNL", "[spin]") {
+    // tau gun (as a tau from a W, a Z or a hadron without matrix element here): unpolarised, the HNL of tau -> N pi isotropic
+    Chain chain(tau, {hnl_id, -pi_plus}, 1., true, {}, false);
+    Mean cos;
+    for (int iev = 0; iev < 20000; ++iev) {
+        int line = chain.next(5.);
+        REQUIRE(line > 0);
+        CHECK(chain.decays->polarisation(chain.pythia.event, 1).pAbs2() == 0.);
+        auto k = chain.pythia.event[line].p();
+        k.bstback(chain.pythia.event[1].p(), chain.pythia.event[1].m());
+        cos.add(cosine(k, chain.pythia.event[1].p()));
+    }
     CHECK_THAT(cos.mean(), WithinAbs(0., 5. * cos.error()));
 }
 
