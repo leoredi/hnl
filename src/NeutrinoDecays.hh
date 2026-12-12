@@ -50,6 +50,18 @@ Pythia8::Vec4 polarisation(Pythia8::Vec4 const& J, Pythia8::Vec4 const& k_N, int
 // K*(1410)). In the narrow-width limit the current is g_V times the polarisation vector of the V.
 std::complex<double> vector_form_factor(Pythia8::ParticleData& particle_data, int id, double s, double m_1, double m_2);
 
+// |F(s)|^2 p*^3 / sqrt(s) of V -> P_1 P_2: the spectral function of the pair up to a constant (a narrow V has
+// g_V^2 / m_V^2 delta(s - m_V^2))
+double vector_spectral_function(Pythia8::ParticleData& particle_data, int id, double s, double m_1, double m_2);
+
+// a decay V -> P_1 P_2 of a rho or K* in its decay table: position, masses and branching ratio
+struct VectorPair {
+    int channel;
+    double m_1, m_2, ratio;
+};
+
+std::vector<VectorPair> vector_pairs(Pythia8::ParticleData& particle_data, int id);
+
 // h = (p_1 - p_2) - q (p_1^2 - p_2^2) / q^2, q = p_1 + p_2: the spin-one part of p_1 - p_2
 Pythia8::Vec4 transverse_current(Pythia8::Vec4 const& p_1, Pythia8::Vec4 const& p_2);
 
@@ -75,9 +87,10 @@ struct Products {
 // are accepted with M(s) / (M(s) + M(-s)) <= 1. This is exact because the spin-summed distribution is rotation invariant
 // and the spin-dependent part averages to zero over the rotations. Channels for which handles() is false go back to
 // Pythia (partons that it fragments).
-// l V and nu V: the rho and K* decay here as well, l (V -> P_1 P_2) with the vector current F(s) h (the V stays in the
-// event record with mass m(P_1 P_2)) or, for its radiative and leptonic decays, isotropically in its frame as in Pythia.
-// Other vectors (and a V that may not decay) are left to Pythia undecayed, with the polarisations of the V summed.
+// l V and nu V: the rho and K* get their mass from the vector current, as the widths of NeutrinoResonance, and decay here
+// as well, l (V -> P_1 P_2) with the vector current F(s) h (the V stays in the event record with mass m(P_1 P_2)) or, for
+// its radiative and leptonic decays, isotropically in its frame as in Pythia; a V that may not decay stays undecayed with
+// that mass. Other vectors are left to Pythia undecayed, with the polarisations of the V summed.
 //
 // The three-lepton channels are the four-fermion interactions of the HNL below the W and Z masses. N -> nu_alpha f fbar
 // (f = l_beta, nu_beta) is the Z exchange and, for f = l_alpha, the W exchange, Fierz rearranged (coefficient +1 for
@@ -104,13 +117,17 @@ struct NeutrinoDecays {
 private:
     // the products (ids set) of the HNL at rest, distributed as the spin-summed |M|^2
     bool generate(NeutrinoChannel channel, double m_N, Products& products);
-    // two products, isotropic, masses from the particle data (as Pythia); if there are four, the last two are the
-    // products of the second, isotropic in its frame
+    // two products, isotropic, masses from the particle data (as Pythia)
     bool two_body(double m_N, Products& products);
-    // l V or nu V; the rho and K* decay here (two products), the other vectors in Pythia
+    // l V or nu V; the rho and K* get their mass from the vector current and decay here (or stay undecayed), the other
+    // vectors in Pythia
     bool vector_meson(double m_N, Products& products);
-    // l V, V -> P_1 P_2 through the vector current
-    bool vector_current(double m_N, Products& products);
+    // the products of a decay of the V (id) in the products of the HNL
+    void add_products(Pythia8::DecayChannel const& channel, int id, Products& products) const;
+    // m2 = m(V)^2 of N -> l V from the vector current summed over the pairs with weights ratio, and the pair at that mass
+    bool vector_mass(int id, double m_N, double m_l, std::vector<VectorPair> const& pairs, double& m2, std::size_t& pair);
+    // l V, V -> P_1 P_2 through the vector current at m(V)^2 = s
+    void vector_current(double m_N, double s, Products& products);
     // products l V P_1 P_2 with two pseudoscalars from the V
     bool pseudoscalars(Products const& products) const;
     // three leptons with the spin-summed matrix_element()
