@@ -32,6 +32,10 @@ namespace hnl {
 // and the decay distribution of the polarised HNL is |M|^2 of the decay at s = P: for a narrow HNL the chain factorises,
 // sum_spins |sum_s M_D(s) M_P(s)|^2 = |M_P|^2_summed |M_D(P)|^2. Checked against the chain with explicit spinors,
 // including the Majorana propagator of lepton-number violating chains.
+//
+// The same holds for the tau in tau -> N X (MesonDecays): its V-A production (D_s -> tau nu, B -> D tau nu, ...) gives it
+// the polarisation P_tau, with L = +1 for tau-, and k_tau -> k_tau - L m_tau P_tau in its line enters both its decay and
+// the J of the HNL.
 
 // 2 (k_a h)(k_b h) - h^2 (k_a k_b): a quarter of the spin-summed trace of [ubar_a h (1 - gamma_5) v_b] for a real current h
 double lepton_tensor(Pythia8::Vec4 const& h, Pythia8::Vec4 const& k_a, Pythia8::Vec4 const& k_b);
@@ -44,6 +48,11 @@ Pythia8::Vec4 gradient(std::function<double(Pythia8::Vec4 const&)> const& f);
 
 // polarisation four-vector P = L (m_N J / (J.k_N) - k_N / m_N) of an HNL produced with the J of its |M|^2; zero if J.k_N <= 0
 Pythia8::Vec4 polarisation(Pythia8::Vec4 const& J, Pythia8::Vec4 const& k_N, int L);
+
+// rotates the momenta (products at rest, distributed as the spin-summed |M|^2) uniformly in SO(3) until accepted with
+// M(s) / (M(s) + M(-s)), where matrix_element(s) is |M|^2 of the current momenta for the decaying fermion with spin s,
+// linear in s; false if no orientation is accepted
+bool rotate_with_spin(Pythia8::Rndm& rndm, std::vector<Pythia8::Vec4>& momenta, Pythia8::Vec4 const& s, std::function<double(Pythia8::Vec4 const&)> const& matrix_element);
 
 // Form factor F(s), F(0) = 1, of the vector current of V -> P_1 P_2 (rho -> pi pi, K* -> K pi),
 // <P_1 P_2|J^mu|0> ~ F(s) h^mu with h = (p_1 - p_2)_T: p-wave Breit-Wigners with running widths, the V with the mass and

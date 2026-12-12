@@ -17,4 +17,7 @@ std::array<double, 4> vector_form_factors(int id_from, int id_to, double q2, dou
 
 double A_0_shift(int id_from, int id_to, double m_from, double m_to);
 
+// whether the form factors of meson id_from -> meson id_to are known (one of the fits above), without a warning
+bool has_form_factors(int id_from, int id_to);
+
 }

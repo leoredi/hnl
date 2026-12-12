@@ -1,4 +1,5 @@
 #include <cmath>
+#include <optional>
 #include <vector>
 
 #include "FormFactors.hh"
@@ -463,9 +464,10 @@ HPQCD const& B_c_J_psi() {
 
 }
 
-std::array<double, 2> pseudoscalar_form_factors(int id_from, int id_to, double q2, double m_from, double m_to) {
-    id_from = std::abs(id_from);
-    id_to = std::abs(id_to);
+namespace {
+
+// the fit of id_from -> id_to (absolute ids), none if there is no fit
+std::optional<std::array<double, 2>> pseudoscalar_fit(int id_from, int id_to, double q2, double m_from, double m_to) {
     auto bcl = [q2](BCL const& fit) -> std::array<double, 2> {
         return {fit.f_plus(q2), fit.f_0(q2)};
     };
@@ -483,13 +485,10 @@ std::array<double, 2> pseudoscalar_form_factors(int id_from, int id_to, double q
     if (is_B_s(id_from) && is_D_s(id_to)) return bcl(B_s_D_s());
     if (is_B_c(id_from) && id_to == eta_c) return B_c_eta_c(q2, m_from, m_to);
     if (is_B_c(id_from) && (id_to == B_s || id_to == B_0 || id_to == D_0)) return B_c_heavy(id_to, q2, m_from, m_to);
-    warn("no form factors for", id_from, "->", id_to);
-    return {0., 0.};
+    return std::nullopt;
 }
 
-namespace {
-
-std::array<double, 4> fit_vector_form_factors(int id_from, int id_to, double q2) {
+std::optional<std::array<double, 4>> vector_fit(int id_from, int id_to, double q2) {
     using namespace pdg;
     if (is_D(id_from) && is_K_star(id_to)) return D_K_star(q2);
     if (is_D(id_from) && (is_rho(id_to) || id_to == omega)) return D_rho(id_to, q2);
@@ -502,10 +501,28 @@ std::array<double, 4> fit_vector_form_factors(int id_from, int id_to, double q2)
     if (is_B_s(id_from) && is_K_star(id_to)) return B_s_K_star()(q2);
     if (is_B_c(id_from) && id_to == J_psi) return B_c_J_psi()(q2);
     if (is_B_c(id_from) && (id_to == B_s_star || id_to == B_star_0 || id_to == D_star_0)) return B_c_heavy_star(id_to, q2);
+    return std::nullopt;
+}
+
+std::array<double, 4> fit_vector_form_factors(int id_from, int id_to, double q2) {
+    if (auto form_factors = vector_fit(id_from, id_to, q2)) return *form_factors;
     warn("no form factors for", id_from, "->", id_to);
     return {0., 0., 0., 0.};
 }
 
+}
+
+std::array<double, 2> pseudoscalar_form_factors(int id_from, int id_to, double q2, double m_from, double m_to) {
+    if (auto form_factors = pseudoscalar_fit(std::abs(id_from), std::abs(id_to), q2, m_from, m_to)) return *form_factors;
+    warn("no form factors for", std::abs(id_from), "->", std::abs(id_to));
+    return {0., 0.};
+}
+
+bool has_form_factors(int id_from, int id_to) {
+    id_from = std::abs(id_from);
+    id_to = std::abs(id_to);
+    if (is_vector_meson(id_to)) return vector_fit(id_from, id_to, 0.).has_value();
+    return pseudoscalar_fit(id_from, id_to, 0., 2., 1.).has_value(); // q^2 and the masses enter only the values
 }
 
 double A_0_shift(int id_from, int id_to, double m_from, double m_to) {

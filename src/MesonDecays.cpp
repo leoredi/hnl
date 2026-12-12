@@ -8,6 +8,7 @@
 #include "MesonDecays.hh"
 #include "ExcitedCharm.hh"
 #include "BaryonDecays.hh"
+#include "FormFactors.hh"
 #include "TauResonance.hh"
 #include "id.hh"
 #include "util/math.hh"
@@ -32,6 +33,26 @@ bool has_antineutrino_channels(Pythia8::ParticleDataEntry const& entry) {
 std::vector<int> spin_one_mesons() {
     using namespace pdg;
     return {rho_0, rho_plus, omega, phi, K_star_0, K_star_plus, a_1_0, a_1_plus, D_star_plus, D_s_star, J_psi};
+}
+
+// whether matrix_element() knows hadron -> h l N: the form factors of the library, whatever the channels of the run
+bool has_matrix_element(int id_from, int id_to) {
+    using namespace pdg;
+    id_from = std::abs(id_from);
+    id_to = std::abs(id_to);
+    if (id_from == Lambda_b) return id_to == Lambda_c || id_to == proton;
+    if (id_from == Xi_b_minus || id_from == Xi_b_0) return id_to == (id_from == Xi_b_minus ? Xi_c_0 : Xi_c_plus);
+    if (id_from == Lambda_c) return id_to == Lambda;
+    if (is_excited_charm(id_to)) return is_B(id_from) || is_B_s(id_from);
+    return is_meson(id_from) && has_form_factors(id_from, id_to);
+}
+
+// |M|^2 of tau -> N h, N l nubar_l or nu_tau l N (products in the order of the channel) with k_tau in the line of the tau,
+// k_tau - L m_tau s for a tau of spin s: [ubar_N h (1 - gamma_5) u_tau] with h = p_h (vectors: summed over their
+// polarisations), 64 (k_tau k_c)(k_a k_b)
+double tau_matrix_element(std::vector<int> const& products, Pythia8::Vec4 const& k_tau, std::vector<Pythia8::Vec4> const& k) {
+    if (products.size() == 2) return is_vector_meson(std::abs(products[1])) ? vector_lepton_tensor(k[1], k_tau, k[0]) : lepton_tensor(k[1], k_tau, k[0]);
+    return tau_leptonic_matrix_element(k_tau, k[0], k[1], k[2]);
 }
 
 }
@@ -226,35 +247,43 @@ int MesonDecays::production_lepton_number(Pythia8::Event const& event, int line)
     return std::abs(L) == 1 ? L : 0;
 }
 
-// The production as the event has it: the mother of the HNL and its other daughters, in the rest frame of the mother.
-// |M|^2 of each production of MesonDecays and TauResonance is linear in k_N; J from its gradient (NeutrinoDecays.hh).
-// Mothers that are not handled here (W, Z, a particle gun) leave the HNL unpolarised.
+// Polarisation of the HNL or of the tau in line `line`, from its production as the event has it: the mother and its other
+// daughters, in the rest frame of the mother. The spin-summed |M|^2 of the production is linear in the momentum k of the
+// particle; J is its gradient and P = L (m J / (J.k) - k / m) (NeutrinoDecays.hh).
+// - HNL: every production of MesonDecays and TauResonance; from a mother not handled here (W, Z, a particle gun) the
+//   helicity pol() it is given, if set. In tau -> N X the tau enters with its own polarisation: k_tau -> k_tau - L m_tau
+//   s_tau in its line.
+// - tau, whatever its mother (the kinematics are those of Pythia's SM decay): k_tau in place of k_l and the neutrino (or
+//   HNL) in place of k_N, in P -> l N and, if matrix_element() knows the transition, in hadron -> h l N. Unpolarised from
+//   anything else (W, Z, Upsilon -> tau tau, partonic decays, transitions without form factors) and without hnl_spin.
 Pythia8::Vec4 MesonDecays::polarisation(Pythia8::Event const& event, int line) {
-    auto const& hnl = event[line];
-    auto given = [&]() { // the helicity pol() along the momentum, if it is set (Pythia: 9 if unknown)
-        double h = hnl.pol();
-        if (std::abs(h) > 1. || hnl.pAbs() <= 0.) return Pythia8::Vec4();
-        auto const& p = hnl.p();
-        double m = hnl.m();
+    auto const& particle = event[line]; // the HNL or the tau
+    bool tau = particle.idAbs() == pdg::tau;
+    if (tau && !hnl_spin) return Pythia8::Vec4(); // the tau decays unpolarised, as before
+    auto given = [&]() { // HNL: the helicity pol() along the momentum, if it is set (Pythia: 9 if unknown); tau: none
+        double h = particle.pol();
+        if (tau || std::abs(h) > 1. || particle.pAbs() <= 0.) return Pythia8::Vec4();
+        auto const& p = particle.p();
+        double m = particle.m();
         return h * Pythia8::Vec4(p.px() / p.pAbs() * p.e() / m, p.py() / p.pAbs() * p.e() / m, p.pz() / p.pAbs() * p.e() / m, p.pAbs() / m);
     };
-    if (hnl.mother1() <= 0 || hnl.mother2() > 0) return given();
-    auto const& parent = event[hnl.mother1()];
-    if (std::find(mesons.begin(), mesons.end(), parent.idAbs()) == mesons.end()) return given();
+    if (particle.mother1() <= 0 || particle.mother2() > 0) return given();
+    auto const& parent = event[particle.mother1()];
+    if (!tau && std::find(mesons.begin(), mesons.end(), parent.idAbs()) == mesons.end()) return given();
     auto p = parent.p();
     double m = parent.m();
     auto at_rest = [&](Pythia8::Vec4 v) {
         v.bstback(p, m);
         return v;
     };
-    Pythia8::Vec4 P(0., 0., 0., m), k_N = at_rest(hnl.p()), k_l, k_nu, p_h;
+    Pythia8::Vec4 P(0., 0., 0., m), k_N = at_rest(particle.p()), k_l, k_nu, p_h; // k_N: the HNL or the tau
     int L = lepton_number(parent.id()), id_l = 0, id_nu = 0, id_h = 0, others = 0; // L: lepton number of the HNL
     for (auto daughter : parent.daughterList()) if (daughter != line) {
         int id = event[daughter].id();
         L -= lepton_number(id);
         ++others;
         auto momentum = at_rest(event[daughter].p());
-        if (is_light_neutrino(std::abs(id))) {
+        if (is_light_neutrino(std::abs(id)) || is_heavy_neutral_lepton(std::abs(id))) { // the HNL only next to a tau
             id_nu = id;
             k_nu = momentum;
         } else if (is_lepton(std::abs(id))) {
@@ -265,14 +294,26 @@ Pythia8::Vec4 MesonDecays::polarisation(Pythia8::Event const& event, int line) {
             p_h = momentum;
         }
     }
+    if (tau) L = lepton_number(particle.id());
     if (std::abs(L) != 1) return given();
     Pythia8::Vec4 J;
-    if (parent.idAbs() == pdg::tau && others == 1 && id_h != 0) { // tau -> N h, tau unpolarised: [ubar_N h (1 - gamma_5) u_tau]
-        if (is_vector_meson(std::abs(id_h))) J = gradient([&](Pythia8::Vec4 const& v) { return vector_lepton_tensor(p_h, P, v); });
-        else J = gradient([&](Pythia8::Vec4 const& v) { return lepton_tensor(p_h, P, v); });
-    } else if (parent.idAbs() == pdg::tau && others == 2 && id_l != 0 && id_nu != 0) // 64 (p k_c)(k_a k_b) of tau_leptonic_matrix_element()
-        J = std::abs(id_nu) == pdg::nu_tau ? 64. * (k_nu * k_l) * P : 64. * (P * k_nu) * k_l; // (nu_tau, l, N), (N, l, nubar_l)
-    else if (others == 1 && id_l != 0 && parent.idAbs() % 10 == 1) J = gradient([&](Pythia8::Vec4 const& v) { return lepton_tensor(P, k_l, v); }); // P -> l N
+    if (tau) {
+        if (others == 1 && id_nu != 0 && is_meson(parent.idAbs()) && parent.idAbs() % 10 == 1) // P -> tau nu
+            J = gradient([&](Pythia8::Vec4 const& v) { return lepton_tensor(P, k_nu, v); });
+        else if (others == 2 && id_nu != 0 && id_h != 0 && has_matrix_element(parent.id(), id_h)) // hadron -> h tau nu
+            J = gradient([&](Pythia8::Vec4 const& v) { return matrix_element(parent.id(), id_h, P, p_h, v, k_nu); });
+        else return given();
+    } else if (parent.idAbs() == pdg::tau) { // tau -> N X: tau_matrix_element() of the polarised tau over the slot of the HNL
+        auto k_tau = P - lepton_number(parent.id()) * m * at_rest(polarisation(event, particle.mother1()));
+        int id = particle.id();
+        if (others == 1 && id_h != 0) // (N, h)
+            J = gradient([&](Pythia8::Vec4 const& v) { return tau_matrix_element({id, id_h}, k_tau, {v, p_h}); });
+        else if (others == 2 && id_l != 0 && std::abs(id_nu) == pdg::nu_tau) // (nu_tau, l, N)
+            J = gradient([&](Pythia8::Vec4 const& v) { return tau_matrix_element({id_nu, id_l, id}, k_tau, {k_nu, k_l, v}); });
+        else if (others == 2 && id_l != 0 && id_nu != 0) // (N, l, nubar_l)
+            J = gradient([&](Pythia8::Vec4 const& v) { return tau_matrix_element({id, id_l, id_nu}, k_tau, {v, k_l, k_nu}); });
+        else return given();
+    } else if (others == 1 && id_l != 0 && parent.idAbs() % 10 == 1) J = gradient([&](Pythia8::Vec4 const& v) { return lepton_tensor(P, k_l, v); }); // P -> l N
     else if (others == 1 && id_nu != 0 && is_vector_quarkonium(parent.idAbs())) J = gradient([&](Pythia8::Vec4 const& v) { return vector_lepton_tensor(P, k_nu, v); }); // J/psi -> N nu
     else if (others == 2 && id_l != 0 && id_h != 0) J = gradient([&](Pythia8::Vec4 const& v) { return matrix_element(parent.id(), id_h, P, p_h, k_l, v); });
     else return given();
@@ -281,7 +322,7 @@ Pythia8::Vec4 MesonDecays::polarisation(Pythia8::Event const& event, int line) {
     return s;
 }
 
-bool MesonDecays::decay(std::vector<int>& ids, std::vector<double>& masses, std::vector<Pythia8::Vec4>& momenta, int line, Pythia8::Event const&) {
+bool MesonDecays::decay(std::vector<int>& ids, std::vector<double>& masses, std::vector<Pythia8::Vec4>& momenta, int line, Pythia8::Event const& event) {
     if (leave_to_pythia) { // chainDecay() has left the channel to Pythia, with the other channels switched off
         leave_to_pythia = false;
         return false;
@@ -312,6 +353,14 @@ bool MesonDecays::decay(std::vector<int>& ids, std::vector<double>& masses, std:
         std::vector<double> product_masses;
         std::vector<Pythia8::Vec4> product_momenta;
         if (!tau_decay(products, masses[0], product_masses, product_momenta)) return false;
+        auto s = polarisation(event, line); // of the tau from its production (zero without hnl_spin), then in its rest frame
+        s.bstback(momenta[0], masses[0]);
+        Pythia8::Vec4 p(0., 0., 0., masses[0]);
+        auto spin_matrix_element = [&](Pythia8::Vec4 const& spin) {
+            return tau_matrix_element(products, p - lepton_number(id) * masses[0] * spin, product_momenta);
+        };
+        if (s.pAbs2() > 0. && !rotate_with_spin(*rndm, product_momenta, s, spin_matrix_element))
+            warn("MesonDecays: no orientation accepted for tau ->", products);
         for (std::size_t pos = 0; pos < products.size(); ++pos) {
             product_momenta[pos].bst(momenta[0], masses[0]);
             ids.push_back(products[pos]);

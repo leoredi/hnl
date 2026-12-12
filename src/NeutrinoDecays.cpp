@@ -54,6 +54,21 @@ Pythia8::Vec4 polarisation(Pythia8::Vec4 const& J, Pythia8::Vec4 const& k_N, int
     return s;
 }
 
+bool rotate_with_spin(Pythia8::Rndm& rndm, std::vector<Pythia8::Vec4>& momenta, Pythia8::Vec4 const& s, std::function<double(Pythia8::Vec4 const&)> const& matrix_element) {
+    auto generated = momenta;
+    for (int tries = 0; tries < 1000; ++tries) {
+        double psi = 2. * M_PI * rndm.flat(), theta = std::acos(2. * rndm.flat() - 1.), phi = 2. * M_PI * rndm.flat();
+        for (std::size_t pos = 0; pos < generated.size(); ++pos) { // uniform in SO(3): about z, then z -> (theta, phi)
+            momenta[pos] = generated[pos];
+            momenta[pos].rot(0., psi);
+            momenta[pos].rot(theta, phi);
+        }
+        double plus = matrix_element(s), minus = matrix_element(-1. * s);
+        if (plus + minus <= 0. || plus > (plus + minus) * rndm.flat()) return true;
+    }
+    return false;
+}
+
 std::complex<double> vector_form_factor(Pythia8::ParticleData& particle_data, int id, double s, double m_1, double m_2) {
     std::vector<std::tuple<double, double, std::complex<double>>> excitations; // mass, width, weight relative to the V
     if (is_rho(std::abs(id))) excitations = {{1.408, 0.502, -0.167}, {1.700, 0.235, 0.050}}; // HMETau2TwoMesonsViaVector
@@ -236,18 +251,8 @@ bool NeutrinoDecays::decay(int id, Pythia8::DecayChannel const& channel, double 
     if (!generate(kind, m_N, products)) return false;
     if (s.pAbs2() <= 0.) return true; // unpolarised
     Pythia8::Vec4 k_N(0., 0., 0., m_N);
-    auto generated = products.momenta;
-    for (int tries = 0; tries < 1000; ++tries) {
-        double psi = 2. * M_PI * rndm->flat(), theta = std::acos(2. * rndm->flat() - 1.), phi = 2. * M_PI * rndm->flat();
-        for (std::size_t pos = 0; pos < generated.size(); ++pos) { // uniform in SO(3): about z, then z -> (theta, phi)
-            products.momenta[pos] = generated[pos];
-            products.momenta[pos].rot(0., psi);
-            products.momenta[pos].rot(theta, phi);
-        }
-        double plus = matrix_element(kind, products, k_N, s), minus = matrix_element(kind, products, k_N, -1. * s);
-        if (plus + minus <= 0. || plus > (plus + minus) * rndm->flat()) return true;
-    }
-    warn("NeutrinoDecays: no orientation accepted for", products.ids);
+    if (!rotate_with_spin(*rndm, products.momenta, s, [&](Pythia8::Vec4 const& spin) { return matrix_element(kind, products, k_N, spin); }))
+        warn("NeutrinoDecays: no orientation accepted for", products.ids);
     return true;
 }
 

@@ -22,16 +22,21 @@ namespace hnl
 struct MesonDecays : public Pythia8::DecayHandler {
     MesonDecays(Pythia8::Pythia& pythia, std::vector<int> const& mesons_);
     ~MesonDecays();
-    bool decay(std::vector<int>& ids, std::vector<double>& masses, std::vector<Pythia8::Vec4>& momenta, int line, Pythia8::Event const&) override;
+    bool decay(std::vector<int>& ids, std::vector<double>& masses, std::vector<Pythia8::Vec4>& momenta, int line, Pythia8::Event const& event) override;
     // the HNLs, which Pythia sends here first, and the spin-one mesons from their decays; their products as a chain (mothers)
     bool chainDecay(std::vector<int>& ids, std::vector<int>& mothers, std::vector<double>& masses, std::vector<Pythia8::Vec4>& momenta, int line, Pythia8::Event const& event) override;
     // the mesons, and the HNLs and spin-one mesons if hnl_spin
     std::vector<int> handledParticles() override;
-    // the HNLs decay here with their spin; set before Pythia::init(). Otherwise Pythia decays them, isotropically.
+    // the HNLs decay here with their spin, and the taus of tau -> N X with theirs. Set before Pythia::init(), which adds
+    // the HNLs to the handled particles (the taus read it at each decay). Otherwise Pythia decays the HNLs,
+    // isotropically, and the taus decay here unpolarised.
     bool hnl_spin = true;
-    // polarisation four-vector (in the frame of the event) of the HNL in line `line`, from its production as it is in the
-    // event: mother and the other daughters of the mother. If the production is not one of ours (particle gun, W, ...), the
-    // helicity pol() of the HNL if it is set (|pol| <= 1), otherwise zero.
+    // polarisation four-vector (in the frame of the event) of the HNL or of the tau in line `line`, from its production as
+    // it is in the event: mother and the other daughters of the mother. HNL: if the production is not one of ours
+    // (particle gun, W, ...), the helicity pol() of the HNL if it is set (|pol| <= 1), otherwise zero; a tau decaying into
+    // it enters with its own polarisation. Tau: from P -> tau nu and from the hadron -> h tau nu whose form factors
+    // matrix_element() knows, whatever the mother is; zero otherwise. tau -> N X uses the polarisation of the tau both for
+    // its decay and for the HNL.
     Pythia8::Vec4 polarisation(Pythia8::Event const& event, int line);
     // lepton number with which the HNL in line `line` is created: +1 like a neutrino (B0 -> D- mu+ N), -1 like an
     // antineutrino (anti-B0 -> D+ mu- N); 0 if its mother is not one of ours
@@ -52,7 +57,8 @@ private:
     bool hadronise(Products& products, double m_N);
     // a spin-one meson from an HNL decayed here
     bool vector_decay(std::vector<int>& ids, std::vector<int>& mothers, std::vector<double>& masses, std::vector<Pythia8::Vec4>& momenta, int line, Pythia8::Event const& event);
-    // tau at rest -> N h, N l nubar_l or nu_tau l N (products as in the decay table), with the V-A matrix element
+    // tau at rest -> N h, N l nubar_l or nu_tau l N (products as in the decay table), with the V-A matrix element of an
+    // unpolarised tau; decay() then turns the products to the spin of the tau
     bool tau_decay(std::vector<int> const& products, double m_tau, std::vector<double>& product_masses, std::vector<Pythia8::Vec4>& product_momenta);
     Pythia8::ParticleData* particle_data;
     Pythia8::Rndm* rndm;
