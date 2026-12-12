@@ -83,7 +83,7 @@ inline auto for_each(Pythia8::ParticleDataEntry& particle, std::function<void(Py
 }
 
 inline bool has_neutrino(Pythia8::DecayChannel const& channel) {
-    for (auto heavy : heavy_neutral_leptons()) for(auto mult : irange(channel.multiplicity())) if(channel.product(mult) == heavy) return true;
+    for (auto heavy : heavy_neutral_leptons()) for(auto mult : irange(channel.multiplicity())) if(std::abs(channel.product(mult)) == heavy) return true;
     return false;
 }
 

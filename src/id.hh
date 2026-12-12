@@ -52,6 +52,11 @@ inline bool is_light_neutrino(int id) {
     return is_lepton(id) && id % 2 == 0;
 }
 
+// +1 for l- and nu, -1 for l+ and nubar, 0 for everything else, also the HNLs
+inline int lepton_number(int id) {
+    return is_lepton(std::abs(id)) ? (id > 0 ? 1 : -1) : 0;
+}
+
 // the neutrino of the flavour of a charged lepton
 inline int neutrino_of(int charged_lepton) {
     return charged_lepton + 1;

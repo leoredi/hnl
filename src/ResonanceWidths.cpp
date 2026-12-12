@@ -309,6 +309,7 @@ NeutrinoResonance::NeutrinoResonance(Pythia8::Pythia& pythia, Coupling const& co
     particlePtr->setM0(mass);
     particlePtr->setMMin(mass / 2);
     particlePtr->setMMax(mass * 2);
+    if (!majorana) particlePtr->setAntiName(particlePtr->name() + "bar"); // Dirac: Nbar decays into the charge conjugates
 }
 
 bool NeutrinoResonance::init(Pythia8::Info* infoPtrIn) {

@@ -91,8 +91,8 @@ double TauResonance::hnl_width(Pythia8::DecayChannel const& channel) {
         if (coupling <= 0.) return 0.;
         return G_F2 * coupling * tau_leptonic_width(m_tau, particleDataPtr->m0(neutrino), particleDataPtr->m0(lepton), 0.);
     }
-    // nu_tau l N
-    int lepton = channel.product(1), neutrino = channel.product(2);
+    // nu_tau l N, Nbar for a Dirac HNL
+    int lepton = channel.product(1), neutrino = std::abs(channel.product(2));
     double coupling = neutrino_coupling(neutrino, neutrino_of(lepton));
     if (coupling <= 0.) return 0.;
     return G_F2 * coupling * tau_leptonic_width(m_tau, 0., particleDataPtr->m0(lepton), particleDataPtr->m0(neutrino));

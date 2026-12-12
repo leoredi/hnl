@@ -36,7 +36,8 @@ private:
 };
 
 struct NeutrinoResonance : public Pythia8::ResonanceWidths {
-    // majorana: also the charge conjugated decays, which doubles the width; otherwise only N -> l- X+ and N -> nu X
+    // majorana: also the charge conjugated decays, which doubles the width; otherwise only N -> l- X+ and N -> nu X, and N
+    // has an antiparticle, made where the HNL carries lepton number -1 (Resonance)
     NeutrinoResonance(Pythia8::Pythia& pythia, Coupling const& coupling, double mass, int id, bool majorana_ = true);
     Pythia8::ParticleDataEntry & calculate_widths();
     // Pythia's ResonanceWidths::init() refuses masses below MASSMIN = 0.1 GeV; there the widths come from calculate_widths()

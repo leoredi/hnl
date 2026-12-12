@@ -40,6 +40,17 @@ bool Resonance::initBSM() {
 bool Resonance::allowCalc() {
     if (channels_added) return true; // init() runs in the constructor of Pythia's resonance list and in pythia.init()
     add_channels();
+    // a Dirac HNL has an antiparticle (NeutrinoResonance), Nbar where the HNL carries lepton number -1: Lambda_b ->
+    // Lambda_c l- Nbar, tau- -> nu_tau l- Nbar, J/psi -> Nbar nu; Pythia conjugates the products for antiparticles, e.g.
+    // anti-B0 -> D+ l- Nbar
+    for_each(*particlePtr, [this](Pythia8::DecayChannel& channel) {
+        int L = lepton_number(idRes), pos = -1; // L: lepton number of the HNL at pos
+        for (int i = 0; i < channel.multiplicity(); ++i) {
+            if (is_heavy_neutral_lepton(channel.product(i))) pos = i;
+            L -= lepton_number(channel.product(i));
+        }
+        if (pos >= 0 && L == -1 && particleDataPtr->hasAnti(channel.product(pos))) channel.product(pos, -channel.product(pos));
+    });
     channels_added = true;
     return true;
 }
