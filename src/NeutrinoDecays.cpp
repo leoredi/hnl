@@ -274,7 +274,8 @@ bool NeutrinoDecays::three_body(NeutrinoChannel channel, double m_N, Products& p
         k_3.bst(k_23, m_23);
         products.momenta = {k_1, k_2, k_3};
         double weight = matrix_element(channel, products, k_N, Pythia8::Vec4());
-        if (weight > max) warn("NeutrinoDecays: weight", weight, "above maximum", max, "for", products.ids);
+        // the bound is reached inside the Dalitz plot (e.g. 3 nu), so only a weight above it beyond rounding is a problem
+        if (weight > max * (1. + 1e-12)) warn("NeutrinoDecays: weight", weight, "above maximum", max, "for", products.ids);
         if (weight >= max * rndm->flat()) return true;
     }
     return false;
