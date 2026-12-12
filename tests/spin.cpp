@@ -1,9 +1,10 @@
 // Spin correlation between the production and the decay of the HNL (NeutrinoDecays.hh, MesonDecays): the polarisation of
 // the HNL from two-body decays against the helicity amplitudes, the muon of N -> mu pi in B0 -> D- mu+ N against the
 // polarisation of the production (Dirac, Majorana per charge), the positron of N -> mu e nu and the neutrino of N -> nu pi0,
-// the rho and K* of N -> l V and nu V0 with the vector current, the polarisation of every production, the three-lepton
-// decays (W + Z + interference) against their widths and an independent calculation, and the HNL decays that keep their
-// branching ratios when the channels without spin go back to Pythia.
+// the rho and K* of N -> l V and nu V0 with the vector current (also below m_l + m_V) and their widths against a Dalitz
+// integral of the current and the tau decays, the polarisation of every production, the three-lepton decays (W + Z +
+// interference) against their widths and an independent calculation, and the HNL decays that keep their branching ratios
+// when the channels without spin go back to Pythia.
 
 #include <algorithm>
 #include <array>
@@ -13,14 +14,17 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
+#include <boost/math/quadrature/gauss_kronrod.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "Pythia8/Pythia.h"
 
 #include "MesonDecays.hh"
+#include "PhysicsInputs.hh"
 #include "ResonanceWidths.hh"
 #include "id.hh"
 #include "parents.hh"
@@ -173,6 +177,48 @@ double width(hnl::NeutrinoDecays const& decays, hnl::NeutrinoChannel channel, st
     return 64. * G_F2_U2 / (256. * std::pow(M_PI, 3) * std::pow(m_N, 3)) * integral;
 }
 
+// Gamma(N -> l (V -> P_1 P_2)) up to a constant: the Dalitz integral int ds dt |F(s)|^2 T / m_N^3 with T = 2 (k_l h)(k_N h) -
+// h^2 (k_l k_N), h = p_1 - p_2 - q (m_1^2 - m_2^2) / s, from momenta in the N rest frame built from s = (p_1 + p_2)^2 and
+// t = (k_l + p_1)^2; T is quadratic in t (Simpson exact), s with Gauss-Kronrod over the Breit-Wigner of the V
+double dalitz(Pythia8::ParticleData& data, int V, double m_N, double m_l, double m_1, double m_2) {
+    if (m_N <= m_l + m_1 + m_2) return 0.;
+    Pythia8::Vec4 k_N(0., 0., 0., m_N);
+    auto T = [&](double s, double t) {
+        double u = m_N * m_N + m_l * m_l + m_1 * m_1 + m_2 * m_2 - s - t; // (k_l + p_2)^2
+        double E_l = (m_N * m_N + m_l * m_l - s) / (2. * m_N), E_1 = (m_N * m_N + m_1 * m_1 - u) / (2. * m_N);
+        double p_l = std::sqrt(std::max(0., E_l * E_l - m_l * m_l)), p_1 = std::sqrt(std::max(0., E_1 * E_1 - m_1 * m_1));
+        double cos = std::clamp((E_l * E_1 - (t - m_l * m_l - m_1 * m_1) / 2.) / (p_l * p_1), -1., 1.);
+        Pythia8::Vec4 k_l(0., 0., p_l, E_l), q_1(p_1 * std::sqrt(1. - cos * cos), 0., p_1 * cos, E_1), q_2 = k_N - k_l - q_1;
+        auto h = q_1 - q_2 - (m_1 * m_1 - m_2 * m_2) / s * (q_1 + q_2);
+        return 2. * (k_l * h) * (k_N * h) - (h * h) * (k_l * k_N);
+    };
+    auto slice = [&](double s) {
+        double m = std::sqrt(s), E_1 = (s - m_2 * m_2 + m_1 * m_1) / (2. * m), E_l = (m_N * m_N - s - m_l * m_l) / (2. * m);
+        double p_1 = std::sqrt(std::max(0., E_1 * E_1 - m_1 * m_1)), p_l = std::sqrt(std::max(0., E_l * E_l - m_l * m_l));
+        double low = std::pow(E_1 + E_l, 2) - std::pow(p_1 + p_l, 2), high = std::pow(E_1 + E_l, 2) - std::pow(p_1 - p_l, 2);
+        return std::norm(hnl::vector_form_factor(data, V, s, m_1, m_2)) * (high - low) / 6. * (T(s, low) + 4. * T(s, (low + high) / 2.) + T(s, high));
+    };
+    double m_V = data.m0(V), Gamma = data.mWidth(V);
+    auto u = [&](double s) { return std::atan((s - m_V * m_V) / (m_V * Gamma)); };
+    auto integrand = [&](double x) { return slice(m_V * m_V + m_V * Gamma * std::tan(x)) * m_V * Gamma / std::pow(std::cos(x), 2); };
+    return boost::math::quadrature::gauss_kronrod<double, 61>::integrate(integrand, u(std::pow(m_1 + m_2, 2)), u(std::pow(m_N - m_l, 2)), 15, 1e-11) / std::pow(m_N, 3);
+}
+
+// widths [GeV] of the HNL channels by their products, Majorana, |U_e|^2 = |U_mu|^2 = |U_tau|^2 = 1
+std::map<std::multiset<int>, double> hnl_widths(double m_N) {
+    Pythia8::Pythia pythia(hnl::xml_dir(), false);
+    hnl::set_pythia_quiet(pythia);
+    pythia.readString("Print:quiet = on");
+    pythia.readString("ProcessLevel:all = off");
+    pythia.readString("ResonanceWidths:minWidth = 1E-30");
+    pythia.addResonancePtr(std::make_shared<hnl::NeutrinoResonance>(pythia, hnl::mixing(hnl_id, 1., 1., 1.), m_N, hnl_id));
+    REQUIRE(pythia.init());
+    std::map<std::multiset<int>, double> result;
+    auto const& entry = *pythia.particleData.particleDataEntryPtr(hnl_id);
+    hnl::for_each(entry, [&](Pythia8::DecayChannel const& channel) { result[products(channel)] += channel.bRatio() * entry.mWidth(); });
+    return result;
+}
+
 }
 
 TEST_CASE("an HNL from a two-body decay has the helicity of the V-A current", "[spin]") {
@@ -308,7 +354,8 @@ TEST_CASE("the rho and K* of N -> l V and nu V0 decay into two mesons with the v
     // products and the branching ratios of its table. Per event the angle of the lepton to the spin closes with the
     // analysing power at m_V = m(P P), and the helicity angle of P_1 in the V frame with its spin-summed <cos^2> there.
     // <m(P P)>, <cos^2> and <E*_l> of the rho against an independent integration with explicit Dirac traces and the form
-    // factor of Pythia's tau decays (rho, rho(1450), rho(1700)); with the rho alone <m> would be 0.699 and 0.781 GeV.
+    // factor of Pythia's tau decays (rho, rho(1450), rho(1700)); with the rho alone <m> would be 0.699 and 0.781 GeV. At 0.8
+    // GeV, below m_mu + m_rho, the pair comes from the tail of the rho.
     struct Case {
         double m_N;
         std::vector<std::multiset<int>> decays;
@@ -317,6 +364,7 @@ TEST_CASE("the rho and K* of N -> l V and nu V0 decay into two mesons with the v
     };
     std::vector<Case> cases{{2., {{muon, rho_plus}, {-muon, -rho_plus}}, rho_plus, 0.79533, 0.50316, 0.83922},
         {1., {{muon, rho_plus}, {-muon, -rho_plus}}, rho_plus, 0.70461, 0.39396, 0.25266},
+        {0.8, {{muon, rho_plus}, {-muon, -rho_plus}}, rho_plus, 0.56080, 0.39040, 0.20557}, // below m_mu + m_rho
         {2., {{nu_mu, rho_0}, {-nu_mu, rho_0}, {nu_tau, rho_0}, {-nu_tau, rho_0}}, rho_0, 0.79605, 0.50381, 0.83611},
         {2., {{muon, K_star_plus}, {-muon, -K_star_plus}}, K_star_plus, 0., 0., 0.}};
     for (auto const& [m_N, decays, V_id, m_expected, cos2_expected, E_expected] : cases) {
@@ -391,6 +439,71 @@ TEST_CASE("the rho and K* of N -> l V and nu V0 decay into two mesons with the v
             CHECK_THAT(double(count) / events, WithinAbs(ratio, 5. * std::sqrt(ratio * (1. - ratio) / events) + 1e-3));
         }
     }
+}
+
+TEST_CASE("the widths of N -> l rho, nu rho0 and l K* integrate the vector current and reproduce tau decays at m_tau", "[spin]") {
+    // Against the Dalitz integral of the current, normalised at m_N = m_tau (where the code normalises with m_l = 0), from the
+    // two-meson threshold: below m_l + m_V (0.88 GeV for mu rho) N -> l P P goes through the tail of the V
+    Pythia8::Pythia pythia(hnl::xml_dir(), false);
+    hnl::set_physics_inputs(pythia);
+    hnl::set_pythia_quiet(pythia);
+    pythia.readString("Print:quiet = on");
+    pythia.readString("ProcessLevel:all = off");
+    REQUIRE(pythia.init());
+    auto& data = pythia.particleData;
+    double m_tau = data.m0(tau);
+    struct Case {
+        int l, V; // lepton (or neutrino) and V of the channel l- V+ or nu V0
+        std::vector<std::array<int, 2>> pairs; // V -> P_1 P_2 (with the branching ratios of the table)
+    };
+    std::vector<Case> cases{{muon, rho_plus, {{pi_plus, pi_0}}}, {electron, rho_plus, {{pi_plus, pi_0}}}, {tau, rho_plus, {{pi_plus, pi_0}}},
+        {nu_mu, rho_0, {{pi_plus, -pi_plus}}}, {muon, K_star_plus, {{K_0, pi_plus}, {K_plus, pi_0}}}, {tau, K_star_plus, {{K_0, pi_plus}, {K_plus, pi_0}}}};
+    auto integral = [&](Case const& c, double m_N, double m_l) {
+        double result = 0.;
+        for (auto [a, b] : c.pairs) {
+            double ratio = 0.;
+            hnl::for_each(*data.particleDataEntryPtr(c.V), [&](Pythia8::DecayChannel const& channel) {
+                if (products(channel) == std::multiset<int>{a, b}) ratio = channel.bRatio();
+            });
+            REQUIRE(ratio > 0.);
+            result += ratio * dalitz(data, c.V, m_N, m_l, data.m0(a), data.m0(b));
+        }
+        return result;
+    };
+    auto at_tau = hnl_widths(m_tau);
+    // tau limit: the charged-current channel with m_l -> 0 is the narrow width of 1805.08567 with g_V from tau -> nu V, and
+    // with an electron also Gamma(tau -> nu pi pi0) / Gamma(tau -> nu pi) of PDG 2025 (25.49 / 10.82 %) and of Pythia's tau
+    // table (25.37 / 10.77 %); for the K* 1.20 / 10.82 % (g_K* = 0.1795 gives 2 % less)
+    auto narrow = [&](int V, int down_type) {
+        double x = std::pow(data.m0(V) / m_tau, 2);
+        return std::pow(pythia.coupSM.GF() * hnl::decay_constant(V) / data.m0(V), 2) * pythia.coupSM.V2CKMid(up, down_type) * std::pow(m_tau, 3) / (16. * M_PI) * std::pow(1. - x, 2) * (1. + 2. * x);
+    };
+    double e_rho = at_tau[{electron, rho_plus}], e_pi = at_tau[{electron, pi_plus}], e_K_star = at_tau[{electron, K_star_plus}];
+    CHECK_THAT(e_rho / narrow(rho_plus, down), WithinAbs(1., 1e-6));
+    CHECK_THAT(e_K_star / narrow(K_star_plus, strange), WithinAbs(1., 1e-6));
+    CHECK_THAT(e_rho / e_pi / (0.2549 / 0.1082), WithinAbs(1., 0.005));
+    CHECK_THAT(e_rho / e_pi / (0.2537447 / 0.1076825), WithinAbs(1., 0.005));
+    CHECK_THAT(e_K_star / e_pi / (0.0120 / 0.1082), WithinAbs(1., 0.03));
+    for (double m_N : {0.3, 0.4, 0.5, 0.7, 0.8, 0.85, 0.9, 1., 1.5, 2., 3., 5.}) {
+        auto widths = hnl_widths(m_N);
+        for (auto const& c : cases) {
+            std::multiset<int> channel{c.l, c.V}, reference{hnl::is_light_neutrino(c.l) ? c.l : electron, c.V};
+            double m_l = hnl::is_light_neutrino(c.l) ? 0. : data.m0(c.l), expected = integral(c, m_N, m_l);
+            INFO("m_N = " << m_N << ", HNL -> " << c.l << " " << c.V << ": " << widths[channel] << " GeV, Dalitz " << expected);
+            if (expected == 0.) {
+                CHECK(widths[channel] == 0.);
+                continue;
+            }
+            double ratio = widths[channel] / at_tau[reference] / (expected / integral(c, m_tau, hnl::is_light_neutrino(c.l) ? 0. : data.m0(electron)));
+            CHECK_THAT(ratio, WithinAbs(1., 1e-6));
+        }
+        double mu_rho = widths[{muon, rho_plus}];
+        if (m_N < data.m0(muon) + data.m0(rho_plus)) CHECK((mu_rho > 0.) == (m_N > data.m0(muon) + data.m0(pi_plus) + data.m0(pi_0)));
+    }
+    // Gamma(N -> mu pi pi0) / Gamma(N -> mu pi) through the tail of the rho (independent integral with explicit traces)
+    auto widths = hnl_widths(0.8);
+    double mu_rho = widths[{muon, rho_plus}], mu_pi = widths[{muon, pi_plus}];
+    CHECK_THAT(mu_rho / mu_pi, WithinAbs(0.1358, 0.0005));
 }
 
 TEST_CASE("an HNL without a known production decays isotropically", "[spin]") {
@@ -498,10 +611,10 @@ TEST_CASE("N -> nu mu mu and N -> 3 nu have the energies and angles of the W and
 
 TEST_CASE("HNL decays keep their branching ratios when the channels without spin go back to Pythia", "[spin]") {
     // B- -> mu- N at 2 GeV (Majorana) and B+ -> mu+ N (Dirac): l P, nu P0, l V, nu V0, l l' nu, nu l l and 3 nu decay here,
-    // and the quark channels in Pythia
-    for (auto [parent, majorana] : std::vector<std::pair<int, bool>>{{-B_plus, true}, {B_plus, false}}) {
-        INFO("parent " << parent << ", majorana " << majorana);
-        Chain chain(parent, {hnl_id, -muon}, 2., majorana, {}, true, 3);
+    // and the quark channels in Pythia; at 0.8 GeV (Majorana) with N -> mu rho, nu rho0 below m_l + m_rho
+    for (auto [parent, majorana, m_N] : std::vector<std::tuple<int, bool, double>>{{-B_plus, true, 2.}, {B_plus, false, 2.}, {-B_plus, true, 0.8}}) {
+        INFO("parent " << parent << ", majorana " << majorana << ", m_N " << m_N);
+        Chain chain(parent, {hnl_id, -muon}, m_N, majorana, {}, true, 3);
         auto& data = chain.pythia.particleData;
         auto const& entry = *data.particleDataEntryPtr(hnl_id);
         std::map<std::multiset<int>, double> expected;
@@ -513,6 +626,8 @@ TEST_CASE("HNL decays keep their branching ratios when the channels without spin
             if (probe.handles(hnl::neutrino_channel(channel))) ++handled;
         });
         REQUIRE(handled > 0);
+        double mu_rho = expected[{muon, rho_plus}];
+        CHECK(mu_rho > 0.01);
         std::map<std::multiset<int>, int> found;
         int const events = 40000;
         for (int event = 0; event < events; ++event) {
