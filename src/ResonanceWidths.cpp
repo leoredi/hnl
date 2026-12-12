@@ -1,4 +1,4 @@
-#include <boost/math/quadrature/gauss_kronrod.hpp>
+#include <boost/math/quadrature/tanh_sinh.hpp>
 
 #include "pythia.hh"
 
@@ -422,27 +422,28 @@ double vector_kinematics(double m, double m_l, double s) {
     return std::sqrt(std::max(0., kallen(1., x, x_l))) * (sqr(1. - x_l) + x * (1. + x_l) - 2. * sqr(x)) / s;
 }
 
-// int ds rho(s) vector_kinematics(m, m_l, s) from the threshold of V -> P_1 P_2 to (m - m_l)^2, with the spectral function
-// rho(s) = sum BR |F(s)|^2 p*^3 / sqrt(s) of the two-pseudoscalar channels in the table of the V (rho+ -> pi+ pi0, rho0 -> pi+
-// pi-, K*+ -> K0 pi+ and K+ pi0) and F of vector_form_factor(), as NeutrinoDecays generates them; a narrow V has
-// rho ~ delta(s - m_V^2)
+// int ds rho(s) vector_kinematics(m, m_l, s) from the threshold of V -> P_1 P_2 to (m - m_l)^2, with rho the sum over the
+// two-pseudoscalar decays of the V of BR vector_spectral_function() (rho+ -> pi+ pi0, rho0 -> pi+ pi-, K*+ -> K0 pi+ and
+// K+ pi0), whose mass NeutrinoDecays generates with the same density; in pieces between the thresholds of the pairs
 double vector_current_integral(Pythia8::ParticleData& particle_data, int meson, double m, double m_l) {
-    std::vector<std::array<double, 3>> channels; // BR, m_1, m_2
-    double threshold = m;
-    for_each(*particle_data.particleDataEntryPtr(meson), [&](Pythia8::DecayChannel const& channel) {
-        if (channel.multiplicity() != 2 || particle_data.spinType(channel.product(0)) != 1 || particle_data.spinType(channel.product(1)) != 1) return;
-        channels.push_back({channel.bRatio(), particle_data.m0(channel.product(0)), particle_data.m0(channel.product(1))});
-        threshold = std::min(threshold, channels.back()[1] + channels.back()[2]);
-    });
-    if (m <= m_l + threshold) return 0.;
-    double m_V = particle_data.m0(meson), width = particle_data.mWidth(meson);
+    auto pairs = vector_pairs(particle_data, meson);
+    std::vector<double> limits{sqr(m - m_l)};
+    for (auto const& pair : pairs) if (m > m_l + pair.m_1 + pair.m_2) limits.push_back(sqr(pair.m_1 + pair.m_2));
+    std::sort(limits.begin(), limits.end());
+    double m_V = particle_data.m0(meson), width = particle_data.mWidth(meson), result = 0.;
     auto integrand = [&](double u) { // s = m_V^2 + m_V Gamma_V tan(u) flattens the Breit-Wigner
         double s = sqr(m_V) + m_V * width * std::tan(u), rho = 0.;
-        for (auto [ratio, m_1, m_2] : channels) rho += ratio * std::norm(vector_form_factor(particle_data, meson, s, m_1, m_2)) * cube(std::sqrt(std::max(0., kallen(s, sqr(m_1), sqr(m_2)))) / 2. / std::sqrt(s)) / std::sqrt(s);
+        for (auto const& pair : pairs) rho += pair.ratio * vector_spectral_function(particle_data, meson, s, pair.m_1, pair.m_2);
         return rho * vector_kinematics(m, m_l, s) * m_V * width * (1. + sqr(std::tan(u)));
     };
     auto u = [&](double s) { return std::atan((s - sqr(m_V)) / (m_V * width)); };
-    return boost::math::quadrature::gauss_kronrod<double, 61>::integrate(integrand, u(sqr(threshold)), u(sqr(m - m_l)), 15, 1e-10);
+    static boost::math::quadrature::tanh_sinh<double> const quadrature; // copes with the square roots at the limits
+    for (std::size_t pos = 1; pos < limits.size(); ++pos) {
+        double error = 0., l1 = 0.;
+        result += quadrature.integrate(integrand, u(limits[pos - 1]), u(limits[pos]), 1e-10, &error, &l1);
+        if (error > 1e-6 * l1) warn("vector current integration reached only", error / l1, "for", meson);
+    }
+    return result;
 }
 
 }
@@ -467,33 +468,31 @@ double NeutrinoResonance::qcd_factor() { // Delta_QCD of 1805.08567 with alpha_s
 // nu_tau V, from which g_rho and g_K* come). Below m_l + m_V the channel stays open down to m_l + m_1 + m_2.
 double NeutrinoResonance::vector_current_kinematics(int meson, double m_l) {
     auto m_tau = particleDataPtr->m0(pdg::tau);
-    return vector_kinematics(m_tau, 0., sqr(particleDataPtr->m0(meson))) * vector_current_integral(*particleDataPtr, meson, mHat, m_l) / vector_current_integral(*particleDataPtr, meson, m_tau, 0.);
+    return vector_kinematics(m_tau, 0., sqr(particleDataPtr->m0(meson))) * vector_current_integral(*particleDataPtr, meson, mHat, m_l)
+        / vector_current_integral(*particleDataPtr, meson, m_tau, 0.);
 }
 
 double NeutrinoResonance::width_charged_meson(int lepton, int meson) {
     auto m_l = particleDataPtr->m0(lepton);
     auto m_h = particleDataPtr->m0(meson);
-    if (is_rho(meson) || is_K_star(meson)) {
-        auto [up, down] = current_of(meson);
-        return sqr(coupSMPtr->GF() * decay_constant(meson)) * CKM2(up, down) * Pythia8::pow3(mHat) / 16. / M_PI * coupling(neutrino_of(lepton)) * vector_current_kinematics(meson, m_l);
-    }
+    auto [up, down] = current_of(meson);
+    auto width = sqr(coupSMPtr->GF() * decay_constant(meson)) * CKM2(up, down) * Pythia8::pow3(mHat) / 16. / M_PI;
+    if (is_rho(meson) || is_K_star(meson)) return width * coupling(neutrino_of(lepton)) * vector_current_kinematics(meson, m_l);
     if (mHat <= m_l + m_h) return 0.;
     auto x_l = sqr(m_l / mHat);
     auto x_h = sqr(m_h / mHat);
-    auto [up, down] = current_of(meson);
-    auto width = sqr(coupSMPtr->GF() * decay_constant(meson)) * CKM2(up, down) * Pythia8::pow3(mHat) / 16. / M_PI
-        * std::sqrt(kallen(1., x_h, x_l)) * coupling(neutrino_of(lepton));
+    width = width * std::sqrt(kallen(1., x_h, x_l)) * coupling(neutrino_of(lepton));
     if (spin_one(meson)) return width / sqr(m_h) * (sqr(1. - x_l) + x_h * (1. + x_l) - 2. * sqr(x_h));
     return width * (sqr(1. - x_l) - x_h * (1. + x_l));
 }
 
 double NeutrinoResonance::width_neutral_meson(int neutrino, int meson) {
-    if (is_rho(meson)) return sqr(coupSMPtr->GF() * decay_constant(meson) * correction_factor(meson)) * Pythia8::pow3(mHat) / 32. / M_PI * coupling(neutrino) * vector_current_kinematics(meson, 0.);
+    auto width = sqr(coupSMPtr->GF() * decay_constant(meson)) * Pythia8::pow3(mHat) / 32. / M_PI;
+    if (is_rho(meson)) return width * coupling(neutrino) * sqr(correction_factor(meson)) * vector_current_kinematics(meson, 0.);
     auto m_h = particleDataPtr->m0(meson);
     if (mHat <= m_h) return 0.;
     auto x_h = sqr(m_h / mHat);
-    auto width = sqr(coupSMPtr->GF() * decay_constant(meson)) * Pythia8::pow3(mHat) / 32. / M_PI * sqr(1. - x_h)
-        * coupling(neutrino);
+    width = width * sqr(1. - x_h) * coupling(neutrino);
     if (spin_one(meson)) return width * sqr(correction_factor(meson) / m_h) * (1. + 2. * x_h);
     return width;
 }
