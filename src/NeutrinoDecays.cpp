@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <set>
 
 #include "Pythia8/Basics.h"
@@ -63,6 +64,21 @@ std::complex<double> vector_form_factor(Pythia8::ParticleData& particle_data, in
         norm += weight;
     }
     return sum / norm;
+}
+
+double vector_spectral_function(Pythia8::ParticleData& particle_data, int id, double s, double m_1, double m_2) {
+    return std::norm(vector_form_factor(particle_data, id, s, m_1, m_2)) * cube(momentum(std::sqrt(s), m_1, m_2)) / std::sqrt(s);
+}
+
+std::vector<VectorPair> vector_pairs(Pythia8::ParticleData& particle_data, int id) {
+    std::vector<VectorPair> result;
+    auto const& entry = *particle_data.particleDataEntryPtr(id);
+    for (int pos = 0; pos < entry.sizeChannels(); ++pos) {
+        auto const& channel = entry.channel(pos);
+        if (channel.multiplicity() != 2 || particle_data.spinType(channel.product(0)) != 1 || particle_data.spinType(channel.product(1)) != 1) continue;
+        result.push_back({pos, particle_data.m0(channel.product(0)), particle_data.m0(channel.product(1)), channel.bRatio()});
+    }
+    return result;
 }
 
 Pythia8::Vec4 transverse_current(Pythia8::Vec4 const& p_1, Pythia8::Vec4 const& p_2) {
@@ -276,42 +292,55 @@ bool NeutrinoDecays::generate(NeutrinoChannel channel, double m_N, Products& pro
 
 bool NeutrinoDecays::two_body(double m_N, Products& products) {
     for (int tries = 0; tries < 10; ++tries) {
-        std::vector<double> masses;
-        for (auto id : products.ids) masses.push_back(particle_data->mSel(id));
-        if (m_N <= masses[0] + masses[1] || (masses.size() == 4 && masses[1] <= masses[2] + masses[3])) continue;
-        auto [k_1, k_2] = rndm->phaseSpace2(m_N, masses[0], masses[1]);
-        products.masses = masses;
+        double m_1 = particle_data->mSel(products.ids[0]), m_2 = particle_data->mSel(products.ids[1]);
+        if (m_N <= m_1 + m_2) continue;
+        auto [k_1, k_2] = rndm->phaseSpace2(m_N, m_1, m_2);
+        products.masses = {m_1, m_2};
         products.momenta = {k_1, k_2};
-        if (masses.size() == 4) {
-            auto [k_3, k_4] = rndm->phaseSpace2(masses[1], masses[2], masses[3]);
-            k_3.bst(k_2, masses[1]);
-            k_4.bst(k_2, masses[1]);
-            products.momenta.push_back(k_3);
-            products.momenta.push_back(k_4);
-        }
         return true;
     }
     return false;
 }
 
-// The rho and K* pick their channel here as Pythia does (for K* Pythia's HadronWidths makes the branching ratios depend on
-// the mass, here they are those of the table) and decay here into two pseudoscalars. Otherwise the V stays undecayed, and
-// decay_vector() decays it later, into the channels other than two pseudoscalars for the rho and K*.
+// The rho and K* get their mass from the vector current, as in the width of NeutrinoResonance: the s density summed over
+// the two-pseudoscalar decays of the V. They pick their channel as Pythia does (onMode; for K* Pythia's HadronWidths makes
+// the branching ratios depend on the mass, here they are those of the table) and decay here into two pseudoscalars through
+// the current, the pair at that s with its share of the density, so that only pairs above their threshold appear.
+// Otherwise (radiative and leptonic decays, 3 or 4 bodies) and for a V that may not decay, the V stays undecayed with
+// that mass; decay_vector() decays it later into the channels other than two pseudoscalars, with the correlation to the
+// HNL and its spin.
 bool NeutrinoDecays::vector_meson(double m_N, Products& products) {
     int id = products.ids[1];
+    if (!(is_rho(std::abs(id)) || is_K_star(std::abs(id)))) return two_body(m_N, products);
     auto entry = particle_data->particleDataEntryPtr(id);
-    if (!(is_rho(std::abs(id)) || is_K_star(std::abs(id))) || !entry->canDecay() || !entry->mayDecay() || !entry->preparePick(id)) return two_body(m_N, products);
-    auto const& channel = entry->pickChannel();
-    if (channel.multiplicity() != 2) return two_body(m_N, products);
-    for (int pos = 0; pos < 2; ++pos) {
+    auto pairs = vector_pairs(*particle_data, id);
+    double m_l = particle_data->mSel(products.ids[0]), s = 0.;
+    std::size_t pair = 0;
+    if (entry->canDecay() && entry->mayDecay() && entry->preparePick(id)) {
+        auto const& channel = entry->pickChannel();
+        if (std::any_of(pairs.begin(), pairs.end(), [&](VectorPair const& each) { return &entry->channel(each.channel) == &channel; })) {
+            auto open = pairs;
+            for (auto& each : open) each.ratio = entry->channel(each.channel).currentBR(); // onMode
+            if (vector_mass(id, m_N, m_l, open, s, pair)) {
+                add_products(entry->channel(open[pair].channel), id, products);
+                vector_current(m_N, s, products);
+                return true;
+            }
+        } // the other channels: undecayed, decay_vector()
+    }
+    if (s == 0. && !vector_mass(id, m_N, m_l, pairs, s, pair)) return false;
+    auto [k_l, q] = rndm->phaseSpace2(m_N, m_l, std::sqrt(s)); // the V undecayed
+    products.masses = {m_l, std::sqrt(s)};
+    products.momenta = {k_l, q};
+    return true;
+}
+
+void NeutrinoDecays::add_products(Pythia8::DecayChannel const& channel, int id, Products& products) const {
+    for (int pos = 0; pos < channel.multiplicity(); ++pos) {
         int product = channel.product(pos);
         products.ids.push_back(id < 0 && particle_data->hasAnti(product) ? -product : product);
         products.mothers.push_back(2);
     }
-    if (pseudoscalars(products)) return vector_current(m_N, products);
-    products.ids.resize(2);
-    products.mothers.resize(2);
-    return two_body(m_N, products);
 }
 
 bool NeutrinoDecays::pseudoscalars(Products const& products) const {
@@ -321,25 +350,25 @@ bool NeutrinoDecays::pseudoscalars(Products const& products) const {
 // |M|^2 = |F(s)|^2 T(h, k_l, k_N) with T = lepton_tensor(), s = q^2, q = p_1 + p_2. Over the directions of P_1 in the V frame
 // h^mu h^nu averages to 4/3 p*^2 (q^mu q^nu / s - g^mu nu), so T to 4/3 p*^2 (k_l k_N + 2 (k_l q)(k_N q) / s), and with the
 // phase space ds p_l / m_N p* / sqrt(s) the density of s is
-//     |F(s)|^2 p*^3 / sqrt(s) p_l (k_l k_N + 2 (k_l q)(k_N q) / s),
-// from threshold to m_N - m_l, as the pi pi spectrum of tau decays that gives g_rho (not cut at mMin and mMax of the V);
-// sampled with a Breit-Wigner and rejection. The l V direction is then
-// isotropic, and in the V frame, where k_l and k_N have the same momentum k, T = 4 p*^2 (k_l k_N + 2 k^2 cos^2 theta) with
-// theta the angle of P_1 to the V direction.
-bool NeutrinoDecays::vector_current(double m_N, Products& products) {
-    int id = products.ids[1];
-    double m_l = particle_data->mSel(products.ids[0]), m_1 = particle_data->mSel(products.ids[2]), m_2 = particle_data->mSel(products.ids[3]);
-    double m_V = particle_data->m0(id), width = particle_data->mWidth(id);
-    double low = sqr(m_1 + m_2), high = sqr(m_N - m_l);
-    if (low >= high) return false;
+//     sum_i w_i |F_i(s)|^2 p_i*^3 / sqrt(s) p_l (k_l k_N + 2 (k_l q)(k_N q) / s)
+// over the pairs i of the V with weights w_i (their branching ratios), from the lowest threshold to m_N - m_l, as the pi pi
+// spectrum of tau decays that gives g_rho (not cut at mMin and mMax of the V) and as the width of NeutrinoResonance; sampled
+// with a Breit-Wigner and rejection. The pair at that s is picked with probability w_i |F_i|^2 p_i*^3 / sum.
+bool NeutrinoDecays::vector_mass(int id, double m_N, double m_l, std::vector<VectorPair> const& pairs, double& m2, std::size_t& pair) {
+    double m_V = particle_data->m0(id), width = particle_data->mWidth(id), low = sqr(m_N), high = sqr(m_N - m_l);
+    for (auto const& each : pairs) if (each.ratio > 0.) low = std::min(low, sqr(each.m_1 + each.m_2));
+    if (pairs.empty() || m_N <= m_l || low >= high) return false;
     auto u_low = std::atan((low - sqr(m_V)) / (m_V * width)), u_high = std::atan((high - sqr(m_V)) / (m_V * width));
     auto s_of = [&](double u) { return sqr(m_V) + m_V * width * std::tan(u); };
+    std::vector<double> rho(pairs.size());
     auto weight = [&](double s) { // density of s over the Breit-Wigner of the sampling
         double k_l_k_N = (sqr(m_N) + sqr(m_l) - s) / 2., k_l_q = (sqr(m_N) - sqr(m_l) - s) / 2., k_N_q = (sqr(m_N) - sqr(m_l) + s) / 2.;
-        return std::norm(vector_form_factor(*particle_data, id, s, m_1, m_2)) * cube(momentum(std::sqrt(s), m_1, m_2)) / std::sqrt(s)
-            * momentum(m_N, m_l, std::sqrt(s)) * (k_l_k_N + 2. * k_l_q * k_N_q / s) * (sqr(s - sqr(m_V)) + sqr(m_V * width));
+        double sum = 0.;
+        for (std::size_t i = 0; i < pairs.size(); ++i)
+            sum += rho[i] = pairs[i].ratio * vector_spectral_function(*particle_data, id, s, pairs[i].m_1, pairs[i].m_2);
+        return sum * momentum(m_N, m_l, std::sqrt(s)) * (k_l_k_N + 2. * k_l_q * k_N_q / s) * (sqr(s - sqr(m_V)) + sqr(m_V * width));
     };
-    auto key = std::make_tuple(std::abs(id), std::abs(products.ids[2]), std::abs(products.ids[3]), int(1e5 * m_l), int(1e5 * m_N));
+    auto key = std::make_tuple(std::abs(id), int(1e6 * pairs.front().ratio), int(1e6 * pairs.back().ratio), int(1e5 * m_l), int(1e5 * m_N));
     if (!max_weight.count(key)) {
         double max = 0.;
         for (int point = 0; point <= 1000; ++point) max = std::max(max, weight(s_of(u_low + (u_high - u_low) * point / 1000.)));
@@ -347,29 +376,38 @@ bool NeutrinoDecays::vector_current(double m_N, Products& products) {
     }
     auto& max = max_weight[key];
     for (int tries = 0; tries < 100000; ++tries) {
-        double s = s_of(u_low + (u_high - u_low) * rndm->flat());
-        double now = weight(s);
+        m2 = s_of(u_low + (u_high - u_low) * rndm->flat());
+        double now = weight(m2);
         if (now > max) {
-            warn("NeutrinoDecays: weight", now, "above maximum", max, "for", products.ids);
+            warn("NeutrinoDecays: weight", now, "above maximum", max, "for", id);
             max = 1.2 * now;
         }
         if (now < max * rndm->flat()) continue;
-        double m = std::sqrt(s);
-        auto [k_l, q] = rndm->phaseSpace2(m_N, m_l, m);
-        double a = (sqr(m_N) + sqr(m_l) - s) / 2., b = 2. * sqr(q.pAbs() * m_N / m); // k_l k_N, 2 k^2
-        Pythia8::Vec4 p_1, p_2;
-        double cos_theta;
-        do { // accepted with probability >= 1/3
-            std::tie(p_1, p_2) = rndm->phaseSpace2(m, m_1, m_2);
-            cos_theta = (p_1.px() * q.px() + p_1.py() * q.py() + p_1.pz() * q.pz()) / (p_1.pAbs() * q.pAbs());
-        } while (a + b * sqr(cos_theta) < (a + b) * rndm->flat());
-        p_1.bst(q, m);
-        p_2.bst(q, m);
-        products.masses = {m_l, m, m_1, m_2};
-        products.momenta = {k_l, q, p_1, p_2};
+        double pick = rndm->flat() * std::accumulate(rho.begin(), rho.end(), 0.);
+        for (pair = 0; pair + 1 < pairs.size() && pick >= rho[pair]; ++pair) pick -= rho[pair];
         return true;
     }
+    m2 = 0.;
     return false;
+}
+
+// l V P_1 P_2 at m(V)^2 = s: the l V direction isotropic, and in the V frame, where k_l and k_N have the same momentum k,
+// T = 4 p*^2 (k_l k_N + 2 k^2 cos^2 theta) with theta the angle of P_1 to the V direction
+void NeutrinoDecays::vector_current(double m_N, double s, Products& products) {
+    double m_l = particle_data->mSel(products.ids[0]), m_1 = particle_data->mSel(products.ids[2]), m_2 = particle_data->mSel(products.ids[3]);
+    double m = std::sqrt(s);
+    auto [k_l, q] = rndm->phaseSpace2(m_N, m_l, m);
+    double a = (sqr(m_N) + sqr(m_l) - s) / 2., b = 2. * sqr(q.pAbs() * m_N / m); // k_l k_N, 2 k^2
+    Pythia8::Vec4 p_1, p_2;
+    double cos_theta;
+    do { // accepted with probability >= 1/3
+        std::tie(p_1, p_2) = rndm->phaseSpace2(m, m_1, m_2);
+        cos_theta = (p_1.px() * q.px() + p_1.py() * q.py() + p_1.pz() * q.pz()) / (p_1.pAbs() * q.pAbs());
+    } while (a + b * sqr(cos_theta) < (a + b) * rndm->flat());
+    p_1.bst(q, m);
+    p_2.bst(q, m);
+    products.masses = {m_l, m, m_1, m_2};
+    products.momenta = {k_l, q, p_1, p_2};
 }
 
 // m_23 with the phase-space weight p_1 p_23 and isotropic two-body decays give flat phase space, then the spin-summed |M|^2

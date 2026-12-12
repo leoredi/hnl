@@ -58,6 +58,7 @@ private:
     double correction_factor(int id);
     double coupling(int neutrino);
     double qcd_factor();
+    double vector_current_kinematics(int meson, double m_l);
     double width_charged_meson(int lepton, int meson);
     double width_neutral_meson(int neutrino, int meson);
     double width_charged_fermions(int lepton, int up, int down);
