@@ -183,19 +183,25 @@ bool NeutrinoDecays::two_body(double m_N, Products& products) {
 
 // The V decays here into the products of its decay table, picked as Pythia does (for K* Pythia's HadronWidths makes the
 // branching ratios depend on the mass, here they are those of the table). V -> 3 or 4 bodies (rho0 -> 3 pi, pi0 pi0 gamma,
-// 4 pi: 1.6e-4) leaves the V to Pythia, which picks its decay again.
+// 4 pi: 1.6e-4) leaves the V to Pythia, which picks its decay again. Near the threshold of the channel a picked decay may not
+// fit (K0 pi+ just above the K+ pi0 threshold; a V that keeps its mass from the particle data, at least mMin, for the
+// radiative and leptonic decays and the undecayed V): then the V decay is picked again.
 bool NeutrinoDecays::vector_meson(double m_N, Products& products) {
     int id = products.ids[1];
     auto entry = particle_data->particleDataEntryPtr(id);
     if (!(is_rho(std::abs(id)) || is_K_star(std::abs(id))) || !entry->canDecay() || !entry->mayDecay() || !entry->preparePick(id)) return two_body(m_N, products);
-    auto const& channel = entry->pickChannel();
-    if (channel.multiplicity() != 2) return two_body(m_N, products);
-    for (int pos = 0; pos < 2; ++pos) {
-        int product = channel.product(pos);
-        products.ids.push_back(id < 0 && particle_data->hasAnti(product) ? -product : product);
-        products.mothers.push_back(2);
+    for (int tries = 0; tries < 10; ++tries) {
+        products.ids.resize(2);
+        products.mothers.resize(2);
+        auto const& channel = entry->pickChannel();
+        if (channel.multiplicity() == 2) for (int pos = 0; pos < 2; ++pos) {
+            int product = channel.product(pos);
+            products.ids.push_back(id < 0 && particle_data->hasAnti(product) ? -product : product);
+            products.mothers.push_back(2);
+        }
+        if (pseudoscalars(products) ? vector_current(m_N, products) : two_body(m_N, products)) return true;
     }
-    return pseudoscalars(products) ? vector_current(m_N, products) : two_body(m_N, products);
+    return false;
 }
 
 bool NeutrinoDecays::pseudoscalars(Products const& products) const {
@@ -206,8 +212,8 @@ bool NeutrinoDecays::pseudoscalars(Products const& products) const {
 // h^mu h^nu averages to 4/3 p*^2 (q^mu q^nu / s - g^mu nu), so T to 4/3 p*^2 (k_l k_N + 2 (k_l q)(k_N q) / s), and with the
 // phase space ds p_l / m_N p* / sqrt(s) the density of s is
 //     |F(s)|^2 p*^3 / sqrt(s) p_l (k_l k_N + 2 (k_l q)(k_N q) / s),
-// from threshold to m_N - m_l, as the pi pi spectrum of tau decays that gives g_rho (not cut at mMin and mMax of the V);
-// sampled with a Breit-Wigner and rejection. The l V direction is then
+// from threshold to m_N - m_l, as the pi pi spectrum of tau decays that gives g_rho (not cut at mMin and mMax of the V) and
+// as the width of NeutrinoResonance; sampled with a Breit-Wigner and rejection. The l V direction is then
 // isotropic, and in the V frame, where k_l and k_N have the same momentum k, T = 4 p*^2 (k_l k_N + 2 k^2 cos^2 theta) with
 // theta the angle of P_1 to the V direction.
 bool NeutrinoDecays::vector_current(double m_N, Products& products) {
