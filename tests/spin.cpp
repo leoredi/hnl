@@ -355,7 +355,8 @@ TEST_CASE("the rho and K* of N -> l V and nu V0 decay into two mesons with the v
     // analysing power at m_V = m(P P), and the helicity angle of P_1 in the V frame with its spin-summed <cos^2> there.
     // <m(P P)>, <cos^2> and <E*_l> of the rho against an independent integration with explicit Dirac traces and the form
     // factor of Pythia's tau decays (rho, rho(1450), rho(1700)); with the rho alone <m> would be 0.699 and 0.781 GeV. At 0.8
-    // GeV, below m_mu + m_rho, the pair comes from the tail of the rho.
+    // GeV, below m_mu + m_rho, the pair comes from the tail of the rho. K0 pi+ and K+ pi0 of the K* with their shares of the
+    // width, which depend on m_N near threshold.
     struct Case {
         double m_N;
         std::vector<std::multiset<int>> decays;
@@ -366,7 +367,8 @@ TEST_CASE("the rho and K* of N -> l V and nu V0 decay into two mesons with the v
         {1., {{muon, rho_plus}, {-muon, -rho_plus}}, rho_plus, 0.70461, 0.39396, 0.25266},
         {0.8, {{muon, rho_plus}, {-muon, -rho_plus}}, rho_plus, 0.56080, 0.39040, 0.20557}, // below m_mu + m_rho
         {2., {{nu_mu, rho_0}, {-nu_mu, rho_0}, {nu_tau, rho_0}, {-nu_tau, rho_0}}, rho_0, 0.79605, 0.50381, 0.83611},
-        {2., {{muon, K_star_plus}, {-muon, -K_star_plus}}, K_star_plus, 0., 0., 0.}};
+        {2., {{muon, K_star_plus}, {-muon, -K_star_plus}}, K_star_plus, 0., 0., 0.},
+        {0.8, {{muon, K_star_plus}, {-muon, -K_star_plus}}, K_star_plus, 0., 0., 0.}}; // K0 pi+ 0.57 of K pi, K+ pi0 0.43
     for (auto const& [m_N, decays, V_id, m_expected, cos2_expected, E_expected] : cases) {
         INFO("V " << V_id << " at m_N = " << m_N);
         Chain chain(B_0, {hnl_id, -muon, -D_plus}, m_N, true, decays, true, 11);
@@ -427,12 +429,20 @@ TEST_CASE("the rho and K* of N -> l V and nu V0 decay into two mesons with the v
             CHECK_THAT(cos2.mean(), WithinAbs(cos2_expected, 5. * cos2.error()));
             CHECK_THAT(E.mean(), WithinAbs(E_expected, 5. * E.error()));
         }
-        std::map<std::multiset<int>, double> expected;
+        // the V decays of the table; the two-pseudoscalar ones share their branching ratio as BR_i Gamma_i(N -> l P_1 P_2)
+        std::map<std::multiset<int>, double> expected, pairs;
+        double pair_ratio = 0., pair_sum = 0., mass = m_N, m_l = hnl::is_light_neutrino(*decays.front().begin()) ? 0. : data.m0(muon);
+        int V = V_id;
         hnl::for_each(*data.particleDataEntryPtr(V_id), [&](Pythia8::DecayChannel const& channel) {
             std::multiset<int> products_V;
             for (int pos = 0; pos < channel.multiplicity(); ++pos) products_V.insert(std::abs(channel.product(pos)));
-            expected[products_V] += channel.bRatio();
+            if (channel.multiplicity() == 2 && data.spinType(channel.product(0)) == 1 && data.spinType(channel.product(1)) == 1) {
+                pairs[products_V] = channel.bRatio() * dalitz(data, V, mass, m_l, data.m0(channel.product(0)), data.m0(channel.product(1)));
+                pair_ratio += channel.bRatio();
+                pair_sum += pairs[products_V];
+            } else expected[products_V] += channel.bRatio();
         });
+        for (auto const& [products_V, weight] : pairs) expected[products_V] = pair_ratio * weight / pair_sum;
         for (auto const& [products_V, count] : found) {
             INFO(V_id << " -> " << *products_V.begin() << " " << *products_V.rbegin() << ": " << count << " of " << events);
             double ratio = expected[products_V];
@@ -611,11 +621,21 @@ TEST_CASE("N -> nu mu mu and N -> 3 nu have the energies and angles of the W and
 
 TEST_CASE("HNL decays keep their branching ratios when the channels without spin go back to Pythia", "[spin]") {
     // B- -> mu- N at 2 GeV (Majorana) and B+ -> mu+ N (Dirac): l P, nu P0, l V, nu V0, l l' nu, nu l l and 3 nu decay here,
-    // and the quark channels in Pythia; at 0.8 GeV (Majorana) with N -> mu rho, nu rho0 below m_l + m_rho
-    for (auto [parent, majorana, m_N] : std::vector<std::tuple<int, bool, double>>{{-B_plus, true, 2.}, {B_plus, false, 2.}, {-B_plus, true, 0.8}}) {
-        INFO("parent " << parent << ", majorana " << majorana << ", m_N " << m_N);
+    // and the quark channels in Pythia; at 0.8 and 0.5 GeV (Majorana) with N -> mu rho, nu rho0 below m_l + m_rho, the rho+
+    // stable (as in Chain: it keeps the mass of the vector current) or decaying. <m(rho+)> of N -> mu rho from the current.
+    struct Case {
+        int parent;
+        bool majorana;
+        double m_N;
+        bool rho_decays;
+        double m_rho;
+    };
+    for (auto [parent, majorana, m_N, rho_decays, m_rho] : std::vector<Case>{{-B_plus, true, 2., false, 0.79533}, {B_plus, false, 2., false, 0.79533},
+             {-B_plus, true, 0.8, false, 0.56080}, {-B_plus, true, 0.8, true, 0.56080}, {-B_plus, true, 0.5, false, 0.34695}}) {
+        INFO("parent " << parent << ", majorana " << majorana << ", m_N " << m_N << ", rho decays " << rho_decays);
         Chain chain(parent, {hnl_id, -muon}, m_N, majorana, {}, true, 3);
         auto& data = chain.pythia.particleData;
+        data.mayDecay(rho_plus, rho_decays);
         auto const& entry = *data.particleDataEntryPtr(hnl_id);
         std::map<std::multiset<int>, double> expected;
         int handled = 0;
@@ -627,19 +647,22 @@ TEST_CASE("HNL decays keep their branching ratios when the channels without spin
         });
         REQUIRE(handled > 0);
         double mu_rho = expected[{muon, rho_plus}];
-        CHECK(mu_rho > 0.01);
+        CHECK(mu_rho > 0.);
         std::map<std::multiset<int>, int> found;
+        Mean m_V;
         int const events = 40000;
         for (int event = 0; event < events; ++event) {
             int line = chain.next(5.);
             REQUIRE(line > 0);
             auto const& hnl = chain.pythia.event[line];
+            REQUIRE(hnl.daughter1() > 0); // the HNL decays
             std::multiset<int> final_state;
             Pythia8::Vec4 sum;
             double charge = 0.;
             for (int daughter : hnl.daughterList()) {
                 auto const& particle = chain.pythia.event[daughter];
                 final_state.insert(particle.id());
+                if (particle.idAbs() == rho_plus) m_V.add(particle.m());
                 sum += particle.p();
                 charge += particle.charge();
                 CHECK((particle.vProd() - hnl.vDec()).pAbs() <= 1e-9 * (1. + hnl.vDec().pAbs()));
@@ -658,5 +681,7 @@ TEST_CASE("HNL decays keep their branching ratios when the channels without spin
             INFO("HNL -> " << *final_state.begin() << ", " << *final_state.rbegin() << " (" << final_state.size() << " products), " << count << " times");
             CHECK(expected.count(final_state) == 1);
         }
+        INFO("<m(rho+)> " << m_V.mean() << " +- " << m_V.error() << " of " << m_V.n);
+        CHECK_THAT(m_V.mean(), WithinAbs(m_rho, 5. * m_V.error()));
     }
 }
