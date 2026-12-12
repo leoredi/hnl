@@ -49,7 +49,7 @@ bool has_antineutrino_channels(Pythia8::ParticleDataEntry const& entry) {
 }
 
 MesonDecays::MesonDecays(Pythia8::Pythia& pythia, std::vector<int> const& mesons_) :
-    particle_data(&pythia.particleData), rndm(&pythia.rndm), mesons(mesons_), neutrino_decays(particle_data, rndm) {
+    particle_data(&pythia.particleData), rndm(&pythia.rndm), mesons(mesons_), neutrino_decays(particle_data, rndm, &pythia.coupSM) {
     three_body_width.set_pointers(particle_data);
 }
 

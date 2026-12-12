@@ -89,13 +89,14 @@ NeutrinoChannel neutrino_channel(Pythia8::DecayChannel const& channel) {
     return NeutrinoChannel::unknown;
 }
 
-NeutrinoDecays::NeutrinoDecays(Pythia8::ParticleData* particle_data_, Pythia8::Rndm* rndm_) : particle_data(particle_data_), rndm(rndm_) {}
+NeutrinoDecays::NeutrinoDecays(Pythia8::ParticleData* particle_data_, Pythia8::Rndm* rndm_, Pythia8::CoupSM* coup_sm_) : particle_data(particle_data_), rndm(rndm_), coup_sm(coup_sm_) {}
 
 bool NeutrinoDecays::handles(NeutrinoChannel channel) const {
     switch (channel) {
         case NeutrinoChannel::lepton_pseudoscalar : case NeutrinoChannel::neutrino_pseudoscalar : case NeutrinoChannel::lepton_vector :
-        case NeutrinoChannel::neutrino_vector : case NeutrinoChannel::leptons : return true;
-        default : return false; // nu l l, 3 nu (phase space) and quarks are decayed by Pythia
+        case NeutrinoChannel::neutrino_vector : case NeutrinoChannel::leptons : case NeutrinoChannel::neutrino_leptons :
+        case NeutrinoChannel::neutrinos : return true;
+        default : return false; // quarks are fragmented by Pythia
     }
 }
 
@@ -141,6 +142,11 @@ double NeutrinoDecays::matrix_element(NeutrinoChannel channel, Products const& p
             return vector_lepton_tensor(momenta[1], momenta[0], k); // [ubar_l eps (1 - gamma_5) u_N], V undecayed or isotropic
         case NeutrinoChannel::leptons : // l'+ nu_l' l-: [ubar_l gamma^mu P_L u_N][ubar_nu gamma_mu P_L v_l'], as muon decay
             return (k * momenta[0]) * (momenta[1] * momenta[2]);
+        case NeutrinoChannel::neutrino_leptons : case NeutrinoChannel::neutrinos : { // nu f fbar: [ubar_nu gamma^mu P_L u_N][ubar_f gamma_mu (C_L P_L + C_R P_R) v_f]
+            auto [left, right] = chiral_couplings(channel, products.ids);
+            return sqr(left) * (k * momenta[2]) * (momenta[0] * momenta[1]) + sqr(right) * (k * momenta[1]) * (momenta[0] * momenta[2])
+                + left * right * sqr(products.masses[1]) * (k * momenta[0]);
+        }
         default : warn("NeutrinoDecays: no matrix element for", products.ids);
     }
     return 0.;
@@ -150,7 +156,7 @@ bool NeutrinoDecays::generate(NeutrinoChannel channel, double m_N, Products& pro
     switch (channel) {
         case NeutrinoChannel::lepton_pseudoscalar : case NeutrinoChannel::neutrino_pseudoscalar : return two_body(m_N, products);
         case NeutrinoChannel::lepton_vector : case NeutrinoChannel::neutrino_vector : return vector_meson(m_N, products);
-        case NeutrinoChannel::leptons : return charged_current_leptons(m_N, products);
+        case NeutrinoChannel::leptons : case NeutrinoChannel::neutrino_leptons : case NeutrinoChannel::neutrinos : return three_body(channel, m_N, products);
         default : return false;
     }
 }
@@ -250,14 +256,15 @@ bool NeutrinoDecays::vector_current(double m_N, Products& products) {
     return false;
 }
 
-// m_23 with the phase-space weight p_1 p_23, isotropic two-body decays, then (k_N k_1)(k_2 k_3) =
-// (m_N^2 + m_1^2 - m_23^2)(m_23^2 - m_2^2 - m_3^2) / 4 <= (m_N^2 + m_1^2)^2 / 16
-bool NeutrinoDecays::charged_current_leptons(double m_N, Products& products) {
+// m_23 with the phase-space weight p_1 p_23 and isotropic two-body decays give flat phase space, then the spin-summed |M|^2
+bool NeutrinoDecays::three_body(NeutrinoChannel channel, double m_N, Products& products) {
     double m_1 = particle_data->mSel(products.ids[0]), m_2 = particle_data->mSel(products.ids[1]), m_3 = particle_data->mSel(products.ids[2]);
     if (m_N <= m_1 + m_2 + m_3) return false;
+    products.masses = {m_1, m_2, m_3};
     double low = m_2 + m_3, high = m_N - m_1;
     double phase_space_max = momentum(m_N, m_1, low) * momentum(high, m_2, m_3);
-    double max = sqr(sqr(m_N) + sqr(m_1)) / 16.;
+    double max = maximum(channel, m_N, products);
+    Pythia8::Vec4 k_N(0., 0., 0., m_N);
     for (int tries = 0; tries < 100000; ++tries) {
         double m_23 = low + (high - low) * rndm->flat();
         if (momentum(m_N, m_1, m_23) * momentum(m_23, m_2, m_3) < phase_space_max * rndm->flat()) continue;
@@ -265,14 +272,29 @@ bool NeutrinoDecays::charged_current_leptons(double m_N, Products& products) {
         auto [k_1, k_23] = rndm->phaseSpace2(m_N, m_1, m_23);
         k_2.bst(k_23, m_23);
         k_3.bst(k_23, m_23);
-        double weight = m_N * k_1.e() * (k_2 * k_3);
-        if (weight > max) warn("NeutrinoDecays: weight", weight, "above maximum", max, "for", products.ids);
-        if (weight < max * rndm->flat()) continue;
-        products.masses = {m_1, m_2, m_3};
         products.momenta = {k_1, k_2, k_3};
-        return true;
+        double weight = matrix_element(channel, products, k_N, Pythia8::Vec4());
+        if (weight > max) warn("NeutrinoDecays: weight", weight, "above maximum", max, "for", products.ids);
+        if (weight >= max * rndm->flat()) return true;
     }
     return false;
+}
+
+// (nu_alpha, l_beta, lbar_beta) and (nu_alpha, nu_beta, nubar_beta), or their charge conjugates
+std::pair<double, double> NeutrinoDecays::chiral_couplings(NeutrinoChannel channel, std::vector<int> const& ids) const {
+    if (channel == NeutrinoChannel::neutrinos) return {std::abs(ids[0]) == std::abs(ids[1]) ? 1. : .5, 0.};
+    double sin2 = coup_sm->sin2thetaW();
+    return {- .5 + sin2 + (neutrino_of(std::abs(ids[1])) == std::abs(ids[0]) ? 1. : 0.), sin2};
+}
+
+// With x = k_N k_a = m_N E_a at rest, (k_N k_a)(k_b k_c) = x (m_N^2 + m_a^2 - m_b^2 - m_c^2 - 2 x) / 2 <= (m_N^2 + m_a^2 - m_b^2 - m_c^2)^2 / 16,
+// and k_N k_a <= m_N^2 / 2 for a massless a
+double NeutrinoDecays::maximum(NeutrinoChannel channel, double m_N, Products const& products) const {
+    auto const& m = products.masses;
+    auto bound = [&](int a, int b, int c) { return sqr(sqr(m_N) + sqr(m[a]) - sqr(m[b]) - sqr(m[c])) / 16.; };
+    if (channel == NeutrinoChannel::leptons) return bound(0, 1, 2);
+    auto [left, right] = chiral_couplings(channel, products.ids);
+    return sqr(left) * bound(2, 0, 1) + sqr(right) * bound(1, 0, 2) + std::max(0., left * right) * sqr(m[1] * m_N) / 2.;
 }
 
 }

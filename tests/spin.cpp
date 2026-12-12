@@ -377,7 +377,7 @@ TEST_CASE("an HNL without a known production decays isotropically", "[spin]") {
 }
 
 TEST_CASE("HNL decays keep their branching ratios when the channels without spin go back to Pythia", "[spin]") {
-    // B- -> mu- N at 2 GeV (Majorana) and B+ -> mu+ N (Dirac): l P, nu P0, l V, nu V0 and l l' nu decay here, nu l l, 3 nu
+    // B- -> mu- N at 2 GeV (Majorana) and B+ -> mu+ N (Dirac): l P, nu P0, l V, nu V0, l l' nu, nu l l and 3 nu decay here,
     // and the quark channels in Pythia
     for (auto [parent, majorana] : std::vector<std::pair<int, bool>>{{-B_plus, true}, {B_plus, false}}) {
         INFO("parent " << parent << ", majorana " << majorana);
@@ -386,7 +386,7 @@ TEST_CASE("HNL decays keep their branching ratios when the channels without spin
         auto const& entry = *data.particleDataEntryPtr(hnl_id);
         std::map<std::multiset<int>, double> expected;
         int handled = 0;
-        hnl::NeutrinoDecays probe(&data, &chain.pythia.rndm);
+        hnl::NeutrinoDecays probe(&data, &chain.pythia.rndm, &chain.pythia.coupSM);
         hnl::for_each(entry, [&](Pythia8::DecayChannel const& channel) {
             if (channel.bRatio() <= 0.) return;
             expected[products(channel)] += channel.bRatio();

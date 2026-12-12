@@ -4,10 +4,12 @@
 #include <functional>
 #include <map>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include "Pythia8/Basics.h"
 #include "Pythia8/ParticleData.h"
+#include "Pythia8/StandardModel.h"
 
 namespace hnl {
 
@@ -72,19 +74,32 @@ struct Products {
 // normalisation, so that M(s) + M(-s) is the spin sum). decay() then rotates the generated products at random until they
 // are accepted with M(s) / (M(s) + M(-s)) <= 1. This is exact because the spin-summed distribution is rotation invariant
 // and the spin-dependent part averages to zero over the rotations. Channels for which handles() is false go back to
-// Pythia (phase space, or partons that it fragments).
+// Pythia (partons that it fragments).
 // l V and nu V: the rho and K* decay here as well, l (V -> P_1 P_2) with the vector current F(s) h (the V stays in the
 // event record with mass m(P_1 P_2)) or, for its radiative and leptonic decays, isotropically in its frame as in Pythia.
 // Other vectors (and a V that may not decay) are left to Pythia undecayed, with the polarisations of the V summed.
+//
+// The three-lepton channels are the four-fermion interactions of the HNL below the W and Z masses. N -> nu_alpha f fbar
+// (f = l_beta, nu_beta) is the Z exchange and, for f = l_alpha, the W exchange, Fierz rearranged (coefficient +1 for
+// (V-A) x (V-A) of anticommuting fields) into the same form,
+//     M = -4 G_F / sqrt2 U [ubar_nu gamma^mu P_L u_N][ubar_f gamma_mu (C_L P_L + C_R P_R) v_f],
+//     l_beta: C_L = -1/2 + sin^2 theta_W + delta_alpha beta, C_R = sin^2 theta_W,
+//     nu_beta: C_L = (1 + delta_alpha beta) / 2, C_R = 0 (for alpha = beta both neutrinos come from either current: the
+//     amplitude doubles, the phase space of the identical neutrinos halves),
+// so that sum |M|^2 = 128 G_F^2 |U|^2 [C_L^2 (k_N k_fbar)(k_nu k_f) + C_R^2 (k_N k_f)(k_nu k_fbar) + C_L C_R m_f^2 (k_N k_nu)].
+// Integrated, this is the width of NeutrinoResonance (1805.08567 eq. (3.4) and table 3 with C_1 = C_L^2 + C_R^2, C_2 = C_L C_R;
+// eq. (3.5) for 3 nu).
+// N -> l_alpha- l_beta+ nu_beta (alpha != beta) is the W exchange alone, C_L = 1, C_R = 0, as muon decay.
 struct NeutrinoDecays {
-    NeutrinoDecays(Pythia8::ParticleData* particle_data_, Pythia8::Rndm* rndm_);
+    NeutrinoDecays(Pythia8::ParticleData* particle_data_, Pythia8::Rndm* rndm_, Pythia8::CoupSM* coup_sm_);
     // whether decay() generates this kind of channel
     bool handles(NeutrinoChannel channel) const;
     // the HNL id (negative: Dirac antineutrino, products conjugated as in Pythia) of mass m_N at rest with polarisation
     // four-vector s (s = (P, 0), |P| <= 1) decays into the products of the channel; their momenta in the HNL rest frame.
     // False if the channel is not handled or the products do not fit.
     bool decay(int id, Pythia8::DecayChannel const& channel, double m_N, Pythia8::Vec4 const& s, Products& products);
-    // |M|^2 of N(k_N, spin s) -> products, up to a constant; linear in s
+    // |M|^2 of N(k_N, spin s) -> products, up to a constant; linear in s. For three leptons |M|^2 / (64 G_F^2 |U|^2), summed
+    // over the spins of the products
     double matrix_element(NeutrinoChannel channel, Products const& products, Pythia8::Vec4 const& k_N, Pythia8::Vec4 const& s) const;
 private:
     // the products (ids set) of the HNL at rest, distributed as the spin-summed |M|^2
@@ -98,10 +113,15 @@ private:
     bool vector_current(double m_N, Products& products);
     // products l V P_1 P_2 with two pseudoscalars from the V
     bool pseudoscalars(Products const& products) const;
-    // N -> l'+ nu_l' l- with |M|^2 ~ (k_N k_l')(k_nu k_l), as Pythia's meMode 94
-    bool charged_current_leptons(double m_N, Products& products);
+    // three leptons with the spin-summed matrix_element()
+    bool three_body(NeutrinoChannel channel, double m_N, Products& products);
+    // C_L and C_R of the three leptons (products in the order of the channel)
+    std::pair<double, double> chiral_couplings(NeutrinoChannel channel, std::vector<int> const& ids) const;
+    // upper bound of matrix_element() of the unpolarised HNL at rest
+    double maximum(NeutrinoChannel channel, double m_N, Products const& products) const;
     Pythia8::ParticleData* particle_data;
     Pythia8::Rndm* rndm;
+    Pythia8::CoupSM* coup_sm;
     std::map<std::tuple<int, int, int, int, int>, double> max_weight;
 };
 
