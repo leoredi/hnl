@@ -1,6 +1,6 @@
 // HNLs from B meson, b baryon and tau decays in pp collisions at 14 TeV with Pythia 8.3.
 // b-mesons <m_N [GeV]> <|U|^2> <events> <mode> [seed] [flavour: e, mu (default), tau: the neutrino the HNL mixes with; or
-// ratios |U_e|^2:|U_mu|^2:|U_tau|^2, e.g. 0:1:1, for an HNL mixing with several, |U|^2 being the sum]
+// ratios |U_e|^2:|U_mu|^2:|U_tau|^2, e.g. 0:1:1, for an HNL mixing with several, |U|^2 being the sum] [majorana (default) or dirac]
 // Writes b-mesons-<m_N>.csv, one line per HNL from a B meson or tau: weight [pb], parent, HNL four-momentum [GeV], production and decay vertex [mm],
 // parent four-momentum [GeV], and the data weight of the parent (DataWeights.hh; multiply to normalise to measured cross sections).
 // mode 0: SM branching ratios, the weight is the cross section per event.
@@ -34,7 +34,7 @@ using hnl::parse;
 
 int main(int argc, char** argv) {
     std::vector<std::string> arguments(argv + 1, argv + argc);
-    std::string usage = "usage: b-mesons <m_N [GeV] > 0> <|U|^2 > 0> <events > 0> <mode: 0 SM, 1 all B, 2 one B, 3 all tau> [seed] [flavour: e, mu, tau, or ratios U_e^2:U_mu^2:U_tau^2]";
+    std::string usage = "usage: b-mesons <m_N [GeV] > 0> <|U|^2 > 0> <events > 0> <mode: 0 SM, 1 all B, 2 one B, 3 all tau> [seed] [flavour: e, mu, tau, or ratios U_e^2:U_mu^2:U_tau^2] [majorana or dirac]";
     double mass = 0., coupling = 0.;
     int events = 0, mode = -1, seed = 0;
     std::string flavour = arguments.size() < 6 ? "mu" : arguments.at(5);
@@ -47,8 +47,9 @@ int main(int argc, char** argv) {
         if (!stream.eof()) ratios.clear();
     }
     bool mixed = ratios.size() == 3 && std::min({ratios[0], ratios[1], ratios[2]}) >= 0. && ratios[0] + ratios[1] + ratios[2] > 0.;
+    std::string nature = arguments.size() < 7 ? "majorana" : arguments.at(6);
     int id_N = flavour == "e" ? hnl::pdg::N_e : flavour == "mu" ? hnl::pdg::N_mu : flavour == "tau" || mixed ? hnl::pdg::N_tau : 0;
-    if (arguments.size() < 4 || arguments.size() > 6 || id_N == 0
+    if (arguments.size() < 4 || arguments.size() > 7 || id_N == 0 || (nature != "majorana" && nature != "dirac")
         || !parse(arguments.at(0), mass) || mass <= 0.
         || !parse(arguments.at(1), coupling) || coupling <= 0.
         || !parse(arguments.at(2), events) || events <= 0
@@ -75,7 +76,7 @@ int main(int argc, char** argv) {
         double sum = ratios[0] + ratios[1] + ratios[2];
         neutrino_coupling = hnl::mixing(id_N, coupling * ratios[0] / sum, coupling * ratios[1] / sum, coupling * ratios[2] / sum);
     }
-    pythia.addResonancePtr(std::make_shared<hnl::NeutrinoResonance>(pythia, neutrino_coupling, mass, id_N));
+    pythia.addResonancePtr(std::make_shared<hnl::NeutrinoResonance>(pythia, neutrino_coupling, mass, id_N, nature == "majorana"));
     for (auto meson : mesons) hnl::add_hnl_channels(pythia, neutrino_coupling, meson);
     auto decays = std::make_shared<hnl::MesonDecays>(pythia, mesons);
     decays->force_tau = mode == 3;

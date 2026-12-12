@@ -74,4 +74,6 @@ if(BUILD_TESTING)
         add_test(NAME b-mesons-mode-${mode} COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:b-mesons> -DMODE=${mode}
                  -DDIR=${CMAKE_CURRENT_BINARY_DIR}/smoke/b-mesons-${mode} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/b_mesons.cmake)
     endforeach()
+    add_test(NAME b-mesons-mode-1-dirac COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:b-mesons> -DMODE=1 -DNATURE=dirac
+             -DDIR=${CMAKE_CURRENT_BINARY_DIR}/smoke/b-mesons-1-dirac -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/b_mesons.cmake)
 endif()
