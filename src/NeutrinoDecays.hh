@@ -1,5 +1,6 @@
 #pragma once
 
+#include <complex>
 #include <functional>
 #include <map>
 #include <tuple>
@@ -41,6 +42,15 @@ Pythia8::Vec4 gradient(std::function<double(Pythia8::Vec4 const&)> const& f);
 // polarisation four-vector P = L (m_N J / (J.k_N) - k_N / m_N) of an HNL produced with the J of its |M|^2; zero if J.k_N <= 0
 Pythia8::Vec4 polarisation(Pythia8::Vec4 const& J, Pythia8::Vec4 const& k_N, int L);
 
+// Form factor F(s), F(0) = 1, of the vector current of V -> P_1 P_2 (rho -> pi pi, K* -> K pi),
+// <P_1 P_2|J^mu|0> ~ F(s) h^mu with h = (p_1 - p_2)_T: p-wave Breit-Wigners with running widths, the V with the mass and
+// width of the particle data and its excitations as in Pythia's tau decays (Kuhn-Santamaria: rho(1450), rho(1700);
+// K*(1410)). In the narrow-width limit the current is g_V times the polarisation vector of the V.
+std::complex<double> vector_form_factor(Pythia8::ParticleData& particle_data, int id, double s, double m_1, double m_2);
+
+// h = (p_1 - p_2) - q (p_1^2 - p_2^2) / q^2, q = p_1 + p_2: the spin-one part of p_1 - p_2
+Pythia8::Vec4 transverse_current(Pythia8::Vec4 const& p_1, Pythia8::Vec4 const& p_2);
+
 // The HNL channels of NeutrinoResonance by their matrix element: l P and l V, nu P0 and nu V0 (two-body), l l' nu
 // through the charged current (meMode 94), nu l l and nu nu nubar (meMode 0), and quarks (meMode 93, 94)
 enum class NeutrinoChannel { lepton_pseudoscalar, lepton_vector, neutrino_pseudoscalar, neutrino_vector, leptons, neutrino_leptons, neutrinos, quarks, unknown };
@@ -62,7 +72,10 @@ struct Products {
 // normalisation, so that M(s) + M(-s) is the spin sum). decay() then rotates the generated products at random until they
 // are accepted with M(s) / (M(s) + M(-s)) <= 1. This is exact because the spin-summed distribution is rotation invariant
 // and the spin-dependent part averages to zero over the rotations. Channels for which handles() is false go back to
-// Pythia (isotropic, or partons that it fragments).
+// Pythia (phase space, or partons that it fragments).
+// l V and nu V: the rho and K* decay here as well, l (V -> P_1 P_2) with the vector current F(s) h (the V stays in the
+// event record with mass m(P_1 P_2)) or, for its radiative and leptonic decays, isotropically in its frame as in Pythia.
+// Other vectors (and a V that may not decay) are left to Pythia undecayed, with the polarisations of the V summed.
 struct NeutrinoDecays {
     NeutrinoDecays(Pythia8::ParticleData* particle_data_, Pythia8::Rndm* rndm_);
     // whether decay() generates this kind of channel
@@ -76,12 +89,20 @@ struct NeutrinoDecays {
 private:
     // the products (ids set) of the HNL at rest, distributed as the spin-summed |M|^2
     bool generate(NeutrinoChannel channel, double m_N, Products& products);
-    // two products, isotropic
+    // two products, isotropic, masses from the particle data (as Pythia); if there are four, the last two are the
+    // products of the second, isotropic in its frame
     bool two_body(double m_N, Products& products);
+    // l V or nu V; the rho and K* decay here (two products), the other vectors in Pythia
+    bool vector_meson(double m_N, Products& products);
+    // l V, V -> P_1 P_2 through the vector current
+    bool vector_current(double m_N, Products& products);
+    // products l V P_1 P_2 with two pseudoscalars from the V
+    bool pseudoscalars(Products const& products) const;
     // N -> l'+ nu_l' l- with |M|^2 ~ (k_N k_l')(k_nu k_l), as Pythia's meMode 94
     bool charged_current_leptons(double m_N, Products& products);
     Pythia8::ParticleData* particle_data;
     Pythia8::Rndm* rndm;
+    std::map<std::tuple<int, int, int, int, int>, double> max_weight;
 };
 
 }
