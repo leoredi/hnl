@@ -1,3 +1,5 @@
+#include <algorithm>
+
 #include "Pythia8/Pythia.h"
 
 #include "MesonDecays.hh"
@@ -33,15 +35,28 @@ Pythia8::Vec4 epsilon(Pythia8::Vec4 const& b, Pythia8::Vec4 const& c, Pythia8::V
     return Pythia8::Vec4(-x, -y, -z, e);
 }
 
+// a Majorana HNL also has the charge conjugated channels (lepton number -1); a Dirac one only N -> l- X+ and N -> nu X
+bool has_antineutrino_channels(Pythia8::ParticleDataEntry const& entry) {
+    bool result = false;
+    for_each(entry, [&](Pythia8::DecayChannel const& channel) {
+        int L = 0;
+        for (int i = 0; i < channel.multiplicity(); ++i) L += lepton_number(channel.product(i));
+        if (L < 0) result = true;
+    });
+    return result;
+}
+
 }
 
 MesonDecays::MesonDecays(Pythia8::Pythia& pythia, std::vector<int> const& mesons_) :
-    particle_data(&pythia.particleData), rndm(&pythia.rndm), mesons(mesons_) {
+    particle_data(&pythia.particleData), rndm(&pythia.rndm), mesons(mesons_), neutrino_decays(particle_data, rndm, &pythia.coupSM) {
     three_body_width.set_pointers(particle_data);
 }
 
 std::vector<int> MesonDecays::handledParticles() {
-    return mesons;
+    auto result = mesons;
+    if (hnl_spin) for (auto id : heavy_neutral_leptons()) result.push_back(id);
+    return result;
 }
 
 void MesonDecays::restore() {
@@ -49,7 +64,104 @@ void MesonDecays::restore() {
     switched_off.clear();
 }
 
+bool MesonDecays::chainDecay(std::vector<int>& ids, std::vector<int>& mothers, std::vector<double>& masses, std::vector<Pythia8::Vec4>& momenta, int line, Pythia8::Event const& event) {
+    restore();
+    int id = ids[0];
+    if (!hnl_spin || !is_heavy_neutral_lepton(std::abs(id))) return false; // mesons: decay()
+    auto entry = particle_data->particleDataEntryPtr(id);
+    if (!entry->preparePick(id, masses[0])) return false;
+    auto const& channel = entry->pickChannel();
+    auto switch_off = [&](auto const& condition) {
+        for (int pos = 0; pos < entry->sizeChannels(); ++pos) if (condition(entry->channel(pos))) {
+            switched_off.emplace_back(entry, pos, entry->channel(pos).onMode());
+            entry->channel(pos).onMode(0);
+        }
+    };
+    if (!neutrino_decays.handles(neutrino_channel(channel))) { // Pythia picks again, among the channels not handled here
+        switch_off([&](Pythia8::DecayChannel const& other) { return neutrino_decays.handles(neutrino_channel(other)); });
+        return false;
+    }
+    // A Dirac HNL without antiparticle in the particle data that is created like an antineutrino has the channels of N.
+    // It decays here as Nbar, with the products conjugated; the channels left to Pythia keep those of N.
+    if (!entry->hasAnti() && production_lepton_number(event, line) == -1 && !has_antineutrino_channels(*entry)) id = -id;
+    auto s = polarisation(event, line);
+    s.bstback(momenta[0], masses[0]); // the rest frame of the HNL in which the products are generated
+    Products products;
+    if (!neutrino_decays.decay(id, channel, masses[0], s, products)) { // Pythia decays this channel, without the spin
+        switch_off([&](Pythia8::DecayChannel const& other) { return &other != &channel; });
+        return false;
+    }
+    for (std::size_t pos = 0; pos < products.ids.size(); ++pos) {
+        auto momentum = products.momenta[pos];
+        momentum.bst(momenta[0], masses[0]);
+        ids.push_back(products.ids[pos]);
+        mothers.push_back(products.mothers[pos]);
+        masses.push_back(products.masses[pos]);
+        momenta.push_back(momentum);
+    }
+    return true;
+}
+
+int MesonDecays::production_lepton_number(Pythia8::Event const& event, int line) {
+    auto const& hnl = event[line];
+    if (hnl.mother1() <= 0 || hnl.mother2() > 0) return 0;
+    auto const& parent = event[hnl.mother1()];
+    if (std::find(mesons.begin(), mesons.end(), parent.idAbs()) == mesons.end()) return 0;
+    int L = lepton_number(parent.id());
+    for (auto daughter : parent.daughterList()) if (daughter != line) L -= lepton_number(event[daughter].id());
+    return std::abs(L) == 1 ? L : 0;
+}
+
+// The production as the event has it: the mother of the HNL and its other daughters, in the rest frame of the mother.
+// |M|^2 of each production of MesonDecays and TauResonance is linear in k_N; J from its gradient (NeutrinoDecays.hh).
+// Mothers that are not handled here (W, Z, a particle gun) leave the HNL unpolarised.
+Pythia8::Vec4 MesonDecays::polarisation(Pythia8::Event const& event, int line) {
+    auto const& hnl = event[line];
+    if (hnl.mother1() <= 0 || hnl.mother2() > 0) return Pythia8::Vec4();
+    auto const& parent = event[hnl.mother1()];
+    if (std::find(mesons.begin(), mesons.end(), parent.idAbs()) == mesons.end()) return Pythia8::Vec4();
+    auto p = parent.p();
+    double m = parent.m();
+    auto at_rest = [&](Pythia8::Vec4 v) {
+        v.bstback(p, m);
+        return v;
+    };
+    Pythia8::Vec4 P(0., 0., 0., m), k_N = at_rest(hnl.p()), k_l, k_nu, p_h;
+    int L = lepton_number(parent.id()), id_l = 0, id_nu = 0, id_h = 0, others = 0; // L: lepton number of the HNL
+    for (auto daughter : parent.daughterList()) if (daughter != line) {
+        int id = event[daughter].id();
+        L -= lepton_number(id);
+        ++others;
+        auto momentum = at_rest(event[daughter].p());
+        if (is_light_neutrino(std::abs(id))) {
+            id_nu = id;
+            k_nu = momentum;
+        } else if (is_lepton(std::abs(id))) {
+            id_l = id;
+            k_l = momentum;
+        } else {
+            id_h = id;
+            p_h = momentum;
+        }
+    }
+    if (std::abs(L) != 1) return Pythia8::Vec4();
+    Pythia8::Vec4 J;
+    if (parent.idAbs() == pdg::tau && others == 1 && id_h != 0) { // tau -> N h, tau unpolarised: [ubar_N h (1 - gamma_5) u_tau]
+        if (is_vector_meson(std::abs(id_h))) J = gradient([&](Pythia8::Vec4 const& v) { return vector_lepton_tensor(p_h, P, v); });
+        else J = gradient([&](Pythia8::Vec4 const& v) { return lepton_tensor(p_h, P, v); });
+    } else if (parent.idAbs() == pdg::tau && others == 2 && id_l != 0 && id_nu != 0) // 64 (p k_c)(k_a k_b) of tau_leptonic_matrix_element()
+        J = std::abs(id_nu) == pdg::nu_tau ? 64. * (k_nu * k_l) * P : 64. * (P * k_nu) * k_l; // (nu_tau, l, N), (N, l, nubar_l)
+    else if (others == 1 && id_l != 0 && parent.idAbs() % 10 == 1) J = gradient([&](Pythia8::Vec4 const& v) { return lepton_tensor(P, k_l, v); }); // P -> l N
+    else if (others == 1 && id_nu != 0 && is_vector_quarkonium(parent.idAbs())) J = gradient([&](Pythia8::Vec4 const& v) { return vector_lepton_tensor(P, k_nu, v); }); // J/psi -> N nu
+    else if (others == 2 && id_l != 0 && id_h != 0) J = gradient([&](Pythia8::Vec4 const& v) { return matrix_element(parent.id(), id_h, P, p_h, k_l, v); });
+    else return Pythia8::Vec4();
+    auto s = hnl::polarisation(J, k_N, L);
+    s.bst(p, m);
+    return s;
+}
+
 bool MesonDecays::decay(std::vector<int>& ids, std::vector<double>& masses, std::vector<Pythia8::Vec4>& momenta, int line, Pythia8::Event const&) {
+    if (is_heavy_neutral_lepton(std::abs(ids[0]))) return false; // chainDecay() has decayed it or left its channel to Pythia
     restore();
     int id = ids[0];
     auto entry = particle_data->particleDataEntryPtr(id);
